@@ -82,10 +82,55 @@
     line: source /etc/network/interfaces.d/*
   register: pve_host_source
 
+# Act on the bridge's real state, not only on a changed file: a run that stopped after
+# writing the file (or whose ifreload returned an error) must not leave it down for good.
+- name: Look at the lab bridge
+  ansible.builtin.command: cat /sys/class/net/{{ lab_bridge }}/bridge/vlan_filtering
+  register: pve_host_vlan
+  changed_when: false
+  failed_when: false
+
 - name: Bring the lab bridge up
-  ansible.builtin.command: ifreload -a
-  when: pve_host_bridges.changed or pve_host_source.changed
+  ansible.builtin.shell: |
+    if command -v ifreload >/dev/null 2>&1; then
+      ifreload -a
+    else
+      ifup {{ lab_bridge }}
+    fi
+  when: >-
+    pve_host_bridges.changed or pve_host_source.changed
+    or pve_host_vlan.rc != 0 or pve_host_vlan.stdout | trim != '1'
+  register: pve_host_ifup
   changed_when: true
+  # ifreload exits non-zero for a warning about any interface on the host; what matters
+  # is whether the lab bridge ends up right, which the next two tasks check.
+  failed_when: false
+
+- name: Look at the lab bridge again
+  ansible.builtin.command: cat /sys/class/net/{{ lab_bridge }}/bridge/vlan_filtering
+  register: pve_host_vlan_after
+  changed_when: false
+  failed_when: false
+
+- name: Require the lab bridge to be up and VLAN-aware
+  ansible.builtin.assert:
+    that:
+      - pve_host_vlan_after.rc == 0
+      - pve_host_vlan_after.stdout | trim == '1'
+    fail_msg: |-
+      The lab bridge {{ lab_bridge }} is {{ 'not VLAN-aware' if pve_host_vlan_after.rc == 0 else 'missing' }} after bringing it up.
+      {% if pve_host_ifup is not skipped %}
+      Output of bringing it up (exit code {{ pve_host_ifup.rc | default('?') }}):
+      {% for out in [pve_host_ifup.stderr | default(''), pve_host_ifup.stdout | default('')] | map('trim') | select %}
+      {{ out }}
+      {% else %}
+      (no output)
+      {% endfor %}
+      {% endif %}
+      Its definition is /etc/network/interfaces.d/oscp-lab. Run 'ifreload -a' on this host to see the error.
+      Proxmox's ifupdown2 is needed for ifreload: 'apt install ifupdown2' if it is missing.
+    quiet: true
+  tags: [explain]
 
 # --- Routes to the lab, through the router VM ------------------------------------------
 - name: Route the lab networks through the router

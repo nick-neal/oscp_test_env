@@ -104,7 +104,10 @@ class CallbackModule(CallbackBase):
         tags = result._task.tags or []
         if ("explain" in tags or "announce" in tags) and result._result.get("msg") and not self.spoilers:
             # Infrastructure checks tagged "explain" carry a spoiler-free message.
-            self._line("    " + str(result._result["msg"]).strip(), color=C.COLOR_ERROR)
+            msg = result._result["msg"]
+            lines = msg if isinstance(msg, list) else str(msg).strip().splitlines()
+            for line in lines:
+                self._line("    " + str(line), color=C.COLOR_ERROR)
         elif self.spoilers:
             self._line("    task: %s  (%s)" % (result._task.get_name().strip(), result._task.get_path()),
                        color=C.COLOR_ERROR)

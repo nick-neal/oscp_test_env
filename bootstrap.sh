@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if command -v apt-get >/dev/null 2>&1; then
-  apt-get update -qq
+  #apt-get update -qq
   apt-get install -y -qq python3-venv python3-pip xorriso >/dev/null
 fi
 

@@ -9,4 +9,4 @@ iface {{ lab_bridge }} inet manual
     bridge-fd 0
     bridge-vlan-aware yes
     bridge-vids {{ lab_networks.values() | map(attribute='vlan') | join(' ') }}
-    post-up sysctl -q -w net.ipv6.conf.{{ lab_bridge }}.disable_ipv6=1
+    post-up sysctl -q -w net.ipv6.conf.{{ lab_bridge }}.disable_ipv6=1 || true
