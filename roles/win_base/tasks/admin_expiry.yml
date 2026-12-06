@@ -1,0 +1,29 @@
+---
+# Ansible signs in as the built-in Administrator. Windows expires that password after
+# 42 days by default, which would lock Ansible out (revert, reroll, rebuild) of a lab
+# built more than six weeks earlier. Snapshots don't help: expiry follows the clock.
+# Included from win_base, and from ad_dc after promotion (the domain account is new).
+- name: The Administrator password does not expire
+  ansible.windows.win_powershell:
+    parameters:
+      User: "{{ ansible_user }}"
+    script: |
+      param([string]$User)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if ((Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4) {
+        # Domain controller: the account is a domain account.
+        Import-Module ActiveDirectory
+        if (-not (Get-ADUser -Identity $User -Properties PasswordNeverExpires).PasswordNeverExpires) {
+          Set-ADUser -Identity $User -PasswordNeverExpires $true
+          $Ansible.Changed = $true
+        }
+      } else {
+        $account = [ADSI]"WinNT://$env:COMPUTERNAME/$User,user"
+        $flags = [int]$account.UserFlags.Value
+        if (-not ($flags -band 0x10000)) {   # ADS_UF_DONT_EXPIRE_PASSWD
+          $account.UserFlags.Value = $flags -bor 0x10000
+          $account.CommitChanges()
+          $Ansible.Changed = $true
+        }
+      }

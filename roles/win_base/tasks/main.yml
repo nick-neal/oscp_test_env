@@ -33,6 +33,9 @@
     name: DefaultPassword
     state: absent
 
+- name: Keep the Administrator password from expiring
+  ansible.builtin.include_tasks: admin_expiry.yml
+
 - name: Disable the Windows Update service
   ansible.windows.win_service:
     name: wuauserv

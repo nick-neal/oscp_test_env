@@ -40,6 +40,15 @@
         $Ansible.Changed = $false
       }
 
+- name: The Administrator password does not expire
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: admin_expiry.yml
+
+# The domain password policy is kept in two places: attributes on the domain object, which
+# are what gets enforced, and the Default Domain Policy GPO, which the domain controller
+# applies over those attributes (first a few minutes after promotion, then every 16 hours).
+# Setting only the attributes gets undone, so the lab values go into the GPO as well.
 - name: Lab password policy (no lockout, no complexity)
   ansible.windows.win_powershell:
     parameters:
@@ -47,7 +56,59 @@
     script: |
       param([string]$Domain)
       $ErrorActionPreference = 'Stop'
-      Set-ADDefaultDomainPasswordPolicy -Identity $Domain -ComplexityEnabled $false `
-        -MinPasswordLength 7 -LockoutThreshold 0 -PasswordHistoryCount 0 `
-        -MinPasswordAge ([TimeSpan]::Zero)
-      $Ansible.Changed = $false
+      Import-Module ActiveDirectory
+      $changed = $false
+      $want = [ordered]@{
+        MinimumPasswordAge    = 0
+        MinimumPasswordLength = 7
+        PasswordComplexity    = 0
+        PasswordHistorySize   = 0
+        LockoutBadCount       = 0
+      }
+
+      # 1. The GPO's security template: UTF-16 text in SYSVOL.
+      $ad      = Get-ADDomain -Identity $Domain
+      $gpoGuid = '{31B2F340-016D-11D2-945F-00C04FB984F9}'
+      $sysvol  = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters').SysVol
+      $gpoDir  = Join-Path $sysvol "$($ad.DNSRoot)\Policies\$gpoGuid"
+      $inf     = Join-Path $gpoDir 'MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf'
+      $old     = [IO.File]::ReadAllText($inf)
+      $new     = $old
+      foreach ($key in $want.Keys) {
+        $line = "$key = $($want[$key])"
+        if ($new -match "(?m)^$key\s*=") {
+          $new = $new -replace "(?m)^$key\s*=[^\r\n]*", $line
+        } elseif ($new -match '(?m)^\[System Access\]') {
+          $new = $new -replace '(?m)^\[System Access\][^\r\n]*', "[System Access]`r`n$line"
+        } else {
+          $new = $new.TrimEnd() + "`r`n[System Access]`r`n$line`r`n"
+        }
+      }
+      if ($new -ne $old) {
+        [IO.File]::WriteAllText($inf, $new, [Text.Encoding]::Unicode)
+        # Raise the GPO's version, in AD and in GPT.INI, so the change is applied.
+        $gpoDN   = "CN=$gpoGuid,CN=Policies,CN=System,$($ad.DistinguishedName)"
+        $version = [int](Get-ADObject -Identity $gpoDN -Properties versionNumber).versionNumber + 1
+        Set-ADObject -Identity $gpoDN -Replace @{ versionNumber = $version }
+        $ini = Join-Path $gpoDir 'GPT.INI'
+        $iniText = [IO.File]::ReadAllText($ini) -replace '(?m)^Version=\d+', "Version=$version"
+        [IO.File]::WriteAllText($ini, $iniText, [Text.Encoding]::ASCII)
+        $changed = $true
+      }
+
+      # 2. Apply the GPO now, so no policy pass that started earlier can land after step 3.
+      #    Best effort: a new domain controller's SYSVOL may still be settling.
+      $ErrorActionPreference = 'Continue'
+      'N' | & gpupdate.exe /target:computer /force /wait:120 2>&1 | Out-Null
+      $ErrorActionPreference = 'Stop'
+
+      # 3. The enforced values on the domain object.
+      $p = Get-ADDefaultDomainPasswordPolicy -Identity $Domain
+      if ($p.ComplexityEnabled -or $p.MinPasswordLength -ne 7 -or $p.LockoutThreshold -ne 0 -or
+          $p.PasswordHistoryCount -ne 0 -or $p.MinPasswordAge -ne [TimeSpan]::Zero) {
+        Set-ADDefaultDomainPasswordPolicy -Identity $Domain -ComplexityEnabled $false `
+          -MinPasswordLength 7 -LockoutThreshold 0 -PasswordHistoryCount 0 `
+          -MinPasswordAge ([TimeSpan]::Zero)
+        $changed = $true
+      }
+      $Ansible.Changed = $changed

@@ -1,8 +1,28 @@
 ---
+# no_log because the script holds passwords. On failure the script returns a report with
+# every name and password removed, and the next task prints it.
 - name: Users, groups, ACLs and shares
   ansible.windows.win_powershell:
     script: "{{ lookup('ansible.builtin.template', 'ad_objects.ps1.j2') }}"
+  register: dc01_objects
+  # A new domain controller can refuse writes for a while after it starts answering reads.
+  until: dc01_objects is succeeded
+  retries: 5
+  delay: 30
+  ignore_errors: true
   no_log: true
+
+- name: Report why the domain objects step failed
+  ansible.builtin.fail:
+    msg: >-
+      {% if dc01_objects.result.phase is defined %}Creating the domain's objects failed at the
+      {{ dc01_objects.result.phase }} stage (script line {{ dc01_objects.result.line }},
+      {{ dc01_objects.result.type }}): {{ dc01_objects.result.error | trim }}
+      Names and passwords are shown as <hidden>.
+      {%- else %}Creating the domain's objects failed before its script could report why
+      (for example a WinRM error). Re-run make build.{% endif %}
+  when: dc01_objects is failed
+  tags: [explain]
 
 - name: Open ports
   ansible.builtin.include_role:

@@ -1,107 +1,151 @@
 $ErrorActionPreference = 'Stop'
-Import-Module ActiveDirectory
 $changed = $false
-
-$domain   = Get-ADDomain
-$domainDN = $domain.DistinguishedName
-$netbios  = $domain.NetBIOSName
-$dnsRoot  = $domain.DNSRoot
+$phase = 'reading the domain'
 
 $spec = @'
 {{ dc01_spec | to_json }}
 '@ | ConvertFrom-Json
 
-# --- OUs ---------------------------------------------------------------------------
-foreach ($ou in $spec.ous) {
-  $dn = "OU=$ou,$domainDN"
-  if (-not (Get-ADOrganizationalUnit -LDAPFilter "(distinguishedName=$dn)")) {
-    New-ADOrganizationalUnit -Name $ou -Path $domainDN -ProtectedFromAccidentalDeletion $false
+# Every string in the spec (names, passwords, texts). A failure report has them removed,
+# so it can be shown without giving the box away.
+function Get-SpecStrings($node) {
+  if ($null -eq $node) { return }
+  if ($node -is [string]) { if ($node.Length -ge 2) { $node }; return }
+  if ($node -is [System.Management.Automation.PSCustomObject]) {
+    foreach ($p in $node.PSObject.Properties) { Get-SpecStrings $p.Value }
+    return
+  }
+  if ($node -is [System.Collections.IEnumerable]) { foreach ($i in $node) { Get-SpecStrings $i } }
+}
+
+try {
+  Import-Module ActiveDirectory
+  # The AD: drive (used for ACLs below) is only created if AD answered when the module loaded.
+  if (-not (Get-PSDrive -Name AD -ErrorAction SilentlyContinue)) {
+    New-PSDrive -Name AD -PSProvider ActiveDirectory -Root '//RootDSE/' | Out-Null
+  }
+
+  $domain   = Get-ADDomain
+  $domainDN = $domain.DistinguishedName
+  $netbios  = $domain.NetBIOSName
+  $dnsRoot  = $domain.DNSRoot
+
+  # --- OUs ---------------------------------------------------------------------------
+  $phase = 'OUs'
+  foreach ($ou in $spec.ous) {
+    $dn = "OU=$ou,$domainDN"
+    if (-not (Get-ADOrganizationalUnit -LDAPFilter "(distinguishedName=$dn)")) {
+      New-ADOrganizationalUnit -Name $ou -Path $domainDN -ProtectedFromAccidentalDeletion $false
+      $changed = $true
+    }
+  }
+
+  # --- Groups ------------------------------------------------------------------------
+  $phase = 'groups'
+  foreach ($g in $spec.groups) {
+    if (-not (Get-ADGroup -LDAPFilter "(sAMAccountName=$($g.name))")) {
+      New-ADGroup -Name $g.name -SamAccountName $g.name -GroupScope Global -GroupCategory Security `
+        -Path "OU=$($g.ou),$domainDN" -Description $g.description
+      $changed = $true
+    }
+  }
+
+  # --- Users -------------------------------------------------------------------------
+  $phase = 'users'
+  foreach ($u in $spec.users) {
+    $secure = ConvertTo-SecureString $u.password -AsPlainText -Force
+    $display = "$($u.given) $($u.surname)"
+    if (-not (Get-ADUser -LDAPFilter "(sAMAccountName=$($u.sam))")) {
+      New-ADUser -Name $display -GivenName $u.given -Surname $u.surname -DisplayName $display `
+        -SamAccountName $u.sam -UserPrincipalName "$($u.sam)@$dnsRoot" -Path "OU=$($u.ou),$domainDN" `
+        -AccountPassword $secure -Enabled $true -PasswordNeverExpires $true -Description $u.description
+      $changed = $true
+    } else {
+      # Also repairs an account whose creation stopped at the password (left disabled).
+      Set-ADAccountPassword -Identity $u.sam -Reset -NewPassword $secure
+      Enable-ADAccount -Identity $u.sam
+    }
+    Set-ADUser -Identity $u.sam -PasswordNeverExpires $true
+    Set-ADAccountControl -Identity $u.sam -DoesNotRequirePreAuth ([bool]$u.asrep)
+    if ($u.spn) {
+      Set-ADUser -Identity $u.sam -ServicePrincipalNames @{ Replace = [string[]]$u.spn }
+    }
+    foreach ($grp in @($u.groups)) {
+      if ($grp) { Add-ADGroupMember -Identity $grp -Members $u.sam }
+    }
+  }
+
+  # --- ACL: GenericAll over another user ---------------------------------------------------
+  $phase = 'ACLs'
+  $target  = Get-ADUser -Identity $spec.generic_all.target
+  $trustee = "$netbios\$($spec.generic_all.trustee)"
+  $acl = Get-Acl -Path ("AD:\" + $target.DistinguishedName)
+  $has = $acl.Access | Where-Object {
+    $_.IdentityReference.Value -eq $trustee -and $_.AccessControlType -eq 'Allow' -and
+    ($_.ActiveDirectoryRights -band [System.DirectoryServices.ActiveDirectoryRights]::GenericAll) -eq
+      [System.DirectoryServices.ActiveDirectoryRights]::GenericAll
+  }
+  if (-not $has) {
+    & dsacls.exe $target.DistinguishedName /G "${trustee}:GA" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "dsacls exited with code $LASTEXITCODE (first ACL)" }
     $changed = $true
   }
-}
 
-# --- Groups ------------------------------------------------------------------------
-foreach ($g in $spec.groups) {
-  if (-not (Get-ADGroup -LDAPFilter "(sAMAccountName=$($g.name))")) {
-    New-ADGroup -Name $g.name -SamAccountName $g.name -GroupScope Global -GroupCategory Security `
-      -Path "OU=$($g.ou),$domainDN" -Description $g.description
+  # --- ACL: replication rights on the domain -------------------------------------------------
+  $syncer = "$netbios\$($spec.dcsync)"
+  $domAcl = Get-Acl -Path ("AD:\" + $domainDN)
+  $needed = @{
+    '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2' = 'Replicating Directory Changes'
+    '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2' = 'Replicating Directory Changes All'
+  }
+  foreach ($guid in $needed.Keys) {
+    $present = $domAcl.Access | Where-Object {
+      $_.IdentityReference.Value -eq $syncer -and $_.AccessControlType -eq 'Allow' -and $_.ObjectType -eq [guid]$guid
+    }
+    if (-not $present) {
+      & dsacls.exe $domainDN /G "${syncer}:CA;$($needed[$guid])" | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "dsacls exited with code $LASTEXITCODE (second ACL)" }
+      $changed = $true
+    }
+  }
+
+  # --- Home share (access-based enumeration: you only see folders you can open) -----------------
+  $phase = 'share'
+  $root = $spec.home.path
+  New-Item -ItemType Directory -Force -Path $root | Out-Null
+  & icacls.exe $root /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-11:(RX)' | Out-Null
+  & icacls.exe $root /inheritance:r | Out-Null
+  foreach ($sam in $spec.home.users) {
+    $dir = Join-Path $root $sam
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    & icacls.exe $dir /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "$netbios\${sam}:(OI)(CI)RX" | Out-Null
+    & icacls.exe $dir /inheritance:r | Out-Null
+  }
+  foreach ($n in $spec.home.notes) {
+    Set-Content -Path (Join-Path (Join-Path $root $n.user) $n.file) -Value $n.text
+  }
+  if (-not (Get-SmbShare -Name $spec.home.share -ErrorAction SilentlyContinue)) {
+    New-SmbShare -Name $spec.home.share -Path $root -FolderEnumerationMode AccessBased `
+      -ReadAccess 'NT AUTHORITY\Authenticated Users' -FullAccess 'BUILTIN\Administrators' | Out-Null
     $changed = $true
   }
-}
 
-# --- Users -------------------------------------------------------------------------
-foreach ($u in $spec.users) {
-  $secure = ConvertTo-SecureString $u.password -AsPlainText -Force
-  $display = "$($u.given) $($u.surname)"
-  if (-not (Get-ADUser -LDAPFilter "(sAMAccountName=$($u.sam))")) {
-    New-ADUser -Name $display -GivenName $u.given -Surname $u.surname -DisplayName $display `
-      -SamAccountName $u.sam -UserPrincipalName "$($u.sam)@$dnsRoot" -Path "OU=$($u.ou),$domainDN" `
-      -AccountPassword $secure -Enabled $true -PasswordNeverExpires $true -Description $u.description
-    $changed = $true
-  } else {
-    Set-ADAccountPassword -Identity $u.sam -Reset -NewPassword $secure
-    Enable-ADAccount -Identity $u.sam
+  $Ansible.Changed = $changed
+} catch {
+  $err = $_
+  $msg = $err.Exception.Message
+  $strings = @(Get-SpecStrings $spec) | Sort-Object -Unique | Sort-Object { $_.Length } -Descending
+  foreach ($s in $strings) {
+    $pattern = '(?<!\w)' + [regex]::Escape($s) + '(?!\w)'
+    # Short strings match case-sensitively (-creplace), so they don't swallow ordinary words.
+    if ($s.Length -ge 4) { $msg = $msg -replace $pattern, '<hidden>' }
+    else { $msg = $msg -creplace $pattern, '<hidden>' }
   }
-  Set-ADAccountControl -Identity $u.sam -DoesNotRequirePreAuth ([bool]$u.asrep)
-  if ($u.spn) {
-    Set-ADUser -Identity $u.sam -ServicePrincipalNames @{ Replace = [string[]]$u.spn }
+  $Ansible.Result = @{
+    phase = $phase
+    error = $msg
+    type  = $err.Exception.GetType().FullName
+    line  = $err.InvocationInfo.ScriptLineNumber
   }
-  foreach ($grp in @($u.groups)) {
-    if ($grp) { Add-ADGroupMember -Identity $grp -Members $u.sam }
-  }
+  $Ansible.Failed = $true
 }
-
-# --- ACL: GenericAll over another user ---------------------------------------------------
-$target  = Get-ADUser -Identity $spec.generic_all.target
-$trustee = "$netbios\$($spec.generic_all.trustee)"
-$acl = Get-Acl -Path ("AD:\" + $target.DistinguishedName)
-$has = $acl.Access | Where-Object {
-  $_.IdentityReference.Value -eq $trustee -and $_.AccessControlType -eq 'Allow' -and
-  ($_.ActiveDirectoryRights -band [System.DirectoryServices.ActiveDirectoryRights]::GenericAll) -eq
-    [System.DirectoryServices.ActiveDirectoryRights]::GenericAll
-}
-if (-not $has) {
-  & dsacls.exe $target.DistinguishedName /G "${trustee}:GA" | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "dsacls GenericAll failed ($LASTEXITCODE)" }
-  $changed = $true
-}
-
-# --- ACL: replication rights on the domain -------------------------------------------------
-$syncer = "$netbios\$($spec.dcsync)"
-$domAcl = Get-Acl -Path ("AD:\" + $domainDN)
-$needed = @{
-  '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2' = 'Replicating Directory Changes'
-  '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2' = 'Replicating Directory Changes All'
-}
-foreach ($guid in $needed.Keys) {
-  $present = $domAcl.Access | Where-Object {
-    $_.IdentityReference.Value -eq $syncer -and $_.AccessControlType -eq 'Allow' -and $_.ObjectType -eq [guid]$guid
-  }
-  if (-not $present) {
-    & dsacls.exe $domainDN /G "${syncer}:CA;$($needed[$guid])" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "dsacls replication right failed ($LASTEXITCODE)" }
-    $changed = $true
-  }
-}
-
-# --- Home share (access-based enumeration: you only see folders you can open) -----------------
-$root = $spec.home.path
-New-Item -ItemType Directory -Force -Path $root | Out-Null
-& icacls.exe $root /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-11:(RX)' | Out-Null
-& icacls.exe $root /inheritance:r | Out-Null
-foreach ($sam in $spec.home.users) {
-  $dir = Join-Path $root $sam
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  & icacls.exe $dir /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "$netbios\${sam}:(OI)(CI)RX" | Out-Null
-  & icacls.exe $dir /inheritance:r | Out-Null
-}
-foreach ($n in $spec.home.notes) {
-  Set-Content -Path (Join-Path (Join-Path $root $n.user) $n.file) -Value $n.text
-}
-if (-not (Get-SmbShare -Name $spec.home.share -ErrorAction SilentlyContinue)) {
-  New-SmbShare -Name $spec.home.share -Path $root -FolderEnumerationMode AccessBased `
-    -ReadAccess 'NT AUTHORITY\Authenticated Users' -FullAccess 'BUILTIN\Administrators' | Out-Null
-  $changed = $true
-}
-
-$Ansible.Changed = $changed
