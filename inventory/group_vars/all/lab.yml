@@ -63,7 +63,7 @@ win_iso_url: "https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&cult
 win_image_index: 2                  # 2 = Standard Evaluation (Desktop Experience)
 
 # --- Exam rules ----------------------------------------------------------------------
-exam_duration_minutes: 1425         # 23h45m, like the real exam
+exam_duration_minutes: 14400 # 1425         # 23h45m, like the real exam
 exam_pass_mark: 70
 
 # --- Internals (no need to change) ---------------------------------------------------
