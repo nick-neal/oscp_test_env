@@ -1,0 +1,43 @@
+---
+# New random flags: generated here, written onto the targets, and handed to the
+# scoreboard as hashes. They are never saved on the Proxmox host.
+- name: Generate flags
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Load the flag catalog
+      ansible.builtin.include_vars:
+        file: "{{ inventory_dir }}/../scoring/catalog.yml"
+      no_log: true
+
+    - name: Fresh random values
+      ansible.builtin.set_fact:
+        lab_catalog: "{{ scoring_flags }}"
+        lab_flags: "{{ scoring_flags | oscp_gen_flags }}"
+      no_log: true
+
+- name: Place flags
+  hosts: lab_targets
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    lab_catalog: "{{ hostvars[groups['hypervisor'][0]].lab_catalog }}"
+    lab_flags: "{{ hostvars[groups['hypervisor'][0]].lab_flags }}"
+  pre_tasks:
+    - name: Wait until the box answers
+      ansible.builtin.wait_for_connection:
+        timeout: 1200
+  roles:
+    - flags
+
+- name: Publish to the scoreboard
+  hosts: infra_linux
+  gather_facts: false
+  vars:
+    lab_catalog: "{{ hostvars[groups['hypervisor'][0]].lab_catalog }}"
+    lab_flags: "{{ hostvars[groups['hypervisor'][0]].lab_flags }}"
+  tasks:
+    - name: Hand the new attempt to the scoreboard
+      ansible.builtin.include_role:
+        name: scoreboard
+        tasks_from: publish.yml

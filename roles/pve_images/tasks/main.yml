@@ -1,0 +1,22 @@
+---
+# --- Ubuntu cloud images -> templates (22.04 for the boxes, 24.04 for the router) -------
+- name: Build the Linux templates
+  ansible.builtin.include_tasks: template.yml
+  loop: "{{ lab_cloud_templates }}"
+  loop_control:
+    loop_var: tpl
+    label: "{{ tpl.name }}"
+
+# --- Windows Server evaluation ISO -----------------------------------------------------------
+- name: Check for the Windows Server ISO
+  ansible.builtin.stat:
+    path: "{{ pve_iso_dir }}/{{ win_iso_file }}"
+  register: pve_images_winiso
+
+- name: Download the Windows Server 2022 evaluation ISO (about 5 GB)
+  ansible.builtin.get_url:
+    url: "{{ win_iso_url }}"
+    dest: "{{ pve_iso_dir }}/{{ win_iso_file }}"
+    mode: "0644"
+    timeout: 3600
+  when: not pve_images_winiso.stat.exists

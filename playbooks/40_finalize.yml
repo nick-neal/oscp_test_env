@@ -1,0 +1,45 @@
+---
+- name: Power off the targets
+  hosts: lab_targets
+  gather_facts: false
+  roles:
+    - guest_shutdown
+
+- name: Snapshot and boot
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Take the 'exam-ready' snapshot (what 'oscp-lab revert' restores) and boot
+      ansible.builtin.include_role:
+        name: pve_vms
+        tasks_from: snapshot.yml
+      vars:
+        snapshot_name: "{{ lab_snapshot_ready }}"
+
+- name: Cut the lab off from the internet
+  hosts: routers
+  gather_facts: false
+  vars:
+    lab_internet_enabled: false     # extra vars (-e) override this
+  tasks:
+    - name: Router firewall without internet for the lab
+      ansible.builtin.include_role:
+        name: lab_router
+        tasks_from: firewall.yml
+      when: lab_lockdown_after_build | bool
+
+- name: Next steps
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - ""
+          - "The lab is ready. New flags were rolled and the previous attempt (if any) was archived."
+          - "VPN profile: {{ (lab_vpn_profile_dir | realpath) ~ '/' ~ (lab_vpn_clients | first).name ~ '.ovpn' }}"
+          - "             copy it to Kali, then:  sudo openvpn {{ (lab_vpn_clients | first).name }}.ovpn"
+          - "Scoreboard:  {{ scoreboard_url }}  (from Kali, once the VPN is up)"
+          - "Revert a box during the exam:  oscp-lab revert <box>   (on the Proxmox host)"
+          - "Open the scoreboard and press 'Start the exam' when you are ready."
+      tags: [announce]

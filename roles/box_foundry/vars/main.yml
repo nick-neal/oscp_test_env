@@ -1,0 +1,9 @@
+---
+# SPOILER: configuration of FOUNDRY.
+foundry_webroot: /var/www/html
+foundry_staging: /var/www/html/uploads
+foundry_db: foundry
+foundry_db_user: catalogue
+foundry_db_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/foundry-db', length=20, chars=['ascii_letters', 'digits']) }}
+foundry_suid_binary: /usr/local/bin/catalogue-backup

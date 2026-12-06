@@ -1,0 +1,19 @@
+# Managed by Ansible (oscp-lab). Routes from this host to the lab VLANs, through the
+# lab router VM on your LAN. Ansible and the oscp-lab helper use them.
+[Unit]
+Description=Routes to the OSCP mock lab through its router
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+{% for net in lab_networks.values() %}
+ExecStart=/usr/sbin/ip route replace {{ net.base }}.0/{{ net.prefix }} via {{ router_lan_ip }} dev {{ lan_bridge }}
+{% endfor %}
+{% for net in lab_networks.values() %}
+ExecStop=-/usr/sbin/ip route del {{ net.base }}.0/{{ net.prefix }} via {{ router_lan_ip }} dev {{ lan_bridge }}
+{% endfor %}
+
+[Install]
+WantedBy=multi-user.target

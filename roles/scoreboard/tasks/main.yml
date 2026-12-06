@@ -1,0 +1,52 @@
+---
+# The scoreboard VM: a small web app on port 80 of the exam network.
+- name: Scoreboard account
+  ansible.builtin.user:
+    name: scoreboard
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/scoreboard
+    create_home: false
+
+- name: Folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/scoreboard, owner: root, mode: "0755"}
+    - {path: /var/lib/scoreboard, owner: scoreboard, mode: "0700"}
+    - {path: /var/lib/scoreboard/incoming, owner: scoreboard, mode: "0700"}
+
+- name: Application
+  ansible.builtin.copy:
+    src: scoreboard.py
+    dest: /opt/scoreboard/scoreboard.py
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart scoreboard
+
+- name: Service
+  ansible.builtin.copy:
+    src: scoreboard.service
+    dest: /etc/systemd/system/scoreboard.service
+    mode: "0644"
+  notify: Restart scoreboard
+
+- name: Service enabled
+  ansible.builtin.systemd:
+    name: scoreboard
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the web app
+  ansible.builtin.wait_for:
+    port: 80
+    timeout: 60

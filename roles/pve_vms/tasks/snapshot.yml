@@ -1,0 +1,31 @@
+---
+# Expects the guests to have been asked to shut down already.
+# Snapshots are taken powered-off: consistent disks (AD!) and a cold boot on revert,
+# which also re-reads the clock from the host.
+- name: Wait for targets to power off (forced after ~7 minutes)
+  ansible.builtin.shell: |
+    id={{ hostvars[item].vm.id }}
+    for i in $(seq 1 84); do
+      [ "$(qm status $id | awk '{print $2}')" = stopped ] && exit 0
+      sleep 5
+    done
+    qm stop $id
+  loop: "{{ lab_target_hosts }}"
+  changed_when: false
+
+- name: Drop the previous '{{ snapshot_name }}' snapshot
+  ansible.builtin.command: qm delsnapshot {{ hostvars[item].vm.id }} {{ snapshot_name }}
+  loop: "{{ lab_target_hosts }}"
+  register: pve_vms_delsnap
+  changed_when: pve_vms_delsnap.rc == 0
+  failed_when: false
+
+- name: Take the '{{ snapshot_name }}' snapshot
+  ansible.builtin.command: >-
+    qm snapshot {{ hostvars[item].vm.id }} {{ snapshot_name }}
+    --description "oscp-lab {{ snapshot_name }} {{ now(utc=true).strftime('%Y-%m-%d %H:%M') }} UTC"
+  loop: "{{ lab_target_hosts }}"
+  changed_when: true
+
+- name: Boot targets (domain controller first)
+  ansible.builtin.include_tasks: boot_targets.yml

@@ -1,0 +1,16 @@
+---
+- name: Prepare the Proxmox host
+  hosts: hypervisor
+  gather_facts: false
+  roles:
+    - pve_host
+    - pve_images
+
+- name: Lab router
+  ansible.builtin.import_playbook: router.yml
+
+- name: Create the lab VMs
+  hosts: hypervisor
+  gather_facts: false
+  roles:
+    - pve_vms

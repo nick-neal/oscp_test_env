@@ -1,0 +1,16 @@
+---
+- name: Restart apache
+  ansible.builtin.systemd:
+    name: apache2
+    state: restarted
+
+- name: Restart snmpd
+  ansible.builtin.systemd:
+    name: snmpd
+    state: restarted
+
+- name: Restart orchard-sync
+  ansible.builtin.systemd:
+    name: orchard-sync
+    state: restarted
+    daemon_reload: true

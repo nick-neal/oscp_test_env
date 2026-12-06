@@ -1,0 +1,6 @@
+---
+- name: Service account description (carries a milestone flag)
+  ansible.builtin.user:
+    name: "{{ orchard_service_user }}"
+    comment: "{{ lab_flags['orchard.m1'] | oscp_flag_text('milestone') }}"
+  no_log: true

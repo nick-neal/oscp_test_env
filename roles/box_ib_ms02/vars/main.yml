@@ -1,0 +1,11 @@
+---
+# SPOILER: configuration of IB-MS02.
+ms02_sql_url: https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SQLEXPR_x64_ENU.exe
+ms02_sql_media: 'C:\Windows\Temp\sqlexpr'
+ms02_sa_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/ib-ms02-sa', length=20, chars=['ascii_letters', 'digits']) }}-Sq1
+ms02_sql_login: "{{ ad_netbios }}\\svc_sql"
+
+# A domain user whose credentials stay in LSASS (a long-running task runs as them).
+ms02_task_user: "{{ ad_netbios }}\\r.vance"
+ms02_task_password: basketball

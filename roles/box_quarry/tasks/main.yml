@@ -1,0 +1,131 @@
+---
+# SPOILER: configuration of QUARRY.
+- name: Packages
+  ansible.builtin.apt:
+    name: [apache2, php, libapache2-mod-php, php-mysql, mariadb-server, zip]
+    state: present
+    lock_timeout: 900
+
+# --- System user + sudo rule ------------------------------------------------------------
+- name: System user (same password as the portal database)
+  ansible.builtin.user:
+    name: "{{ quarry_user }}"
+    comment: Marcus Reid
+    shell: /bin/bash
+    password: "{{ quarry_db_password | password_hash('sha512', 'quarrysalt') }}"
+  no_log: true
+
+- name: Sudo rule
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/{{ quarry_user }}
+    content: |
+      # Backup archives of the portal uploads
+      {{ quarry_user }} ALL=(root) {{ quarry_sudo_binary }}
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: Allow password logins over SSH
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-lab.conf
+    content: "PasswordAuthentication yes\n"
+    mode: "0644"
+  notify: Restart ssh
+
+# --- Database ------------------------------------------------------------------------------
+- name: Start MariaDB
+  ansible.builtin.systemd:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Schema and data
+  ansible.builtin.template:
+    src: portal.sql.j2
+    dest: /root/portal.sql
+    mode: "0600"
+  no_log: true
+
+- name: Load schema and data
+  ansible.builtin.shell: mysql < /root/portal.sql && rm -f /root/portal.sql
+  changed_when: true
+
+# --- Web ---------------------------------------------------------------------------------
+- name: Web roots
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /var/www/html
+    - /var/www/portal
+    - /var/www/portal/includes
+    - /var/www/portal/assets
+    - /var/www/portal/admin
+
+- name: Upload folder
+  ansible.builtin.file:
+    path: /var/www/portal/admin/uploads
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Portal secrets folder
+  ansible.builtin.file:
+    path: /etc/portal
+    state: directory
+    owner: root
+    group: www-data
+    mode: "0750"
+
+- name: Main site
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: site/index.html, dest: /var/www/html/index.html}
+    - {src: site/style.css, dest: /var/www/html/style.css}
+    - {src: portal/index.php, dest: /var/www/portal/index.php}
+    - {src: portal/product.php, dest: /var/www/portal/product.php}
+    - {src: portal/style.css, dest: /var/www/portal/assets/style.css}
+    - {src: portal/admin/index.php, dest: /var/www/portal/admin/index.php}
+    - {src: portal/admin/login.php, dest: /var/www/portal/admin/login.php}
+    - {src: portal/admin/dashboard.php, dest: /var/www/portal/admin/dashboard.php}
+    - {src: portal/admin/logout.php, dest: /var/www/portal/admin/logout.php}
+
+- name: Portal database settings
+  ansible.builtin.template:
+    src: config.php.j2
+    dest: /var/www/portal/includes/config.php
+    owner: root
+    group: www-data
+    mode: "0640"
+
+- name: Virtual hosts
+  ansible.builtin.template:
+    src: quarry.conf.j2
+    dest: /etc/apache2/sites-available/quarry.conf
+    mode: "0644"
+  notify: Reload apache
+
+- name: Enable our site, disable the default one
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - a2dissite -q 000-default
+    - a2ensite -q quarry
+  changed_when: true
+  notify: Reload apache
+
+- name: Remove Apache's placeholder page
+  ansible.builtin.file:
+    path: /var/www/html/index.debian.html
+    state: absent
+
+- name: Apache running
+  ansible.builtin.systemd:
+    name: apache2
+    state: started
+    enabled: true

@@ -1,0 +1,53 @@
+---
+- name: Wait for SSH
+  ansible.builtin.wait_for_connection:
+    timeout: 900
+
+- name: Wait for cloud-init to finish
+  ansible.builtin.command: cloud-init status --wait
+  register: linux_base_ci
+  changed_when: false
+  failed_when: linux_base_ci.rc not in [0, 2]
+
+- name: Gather facts
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Set the hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Resolve our own name
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ inventory_hostname }}.lab {{ inventory_hostname }}"
+
+- name: Stop background apt jobs
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [apt-daily.timer, apt-daily-upgrade.timer]
+
+- name: Remove unattended-upgrades (keeps package versions fixed and apt unlocked)
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: absent
+    purge: true
+    lock_timeout: 900
+
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, curl, cron, net-tools, python3]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 900
+
+- name: Use UTC
+  ansible.builtin.file:
+    src: /usr/share/zoneinfo/UTC
+    dest: /etc/localtime
+    state: link
+    force: true

@@ -1,0 +1,12 @@
+---
+- name: State folder
+  ansible.builtin.file:
+    path: /etc/oscp-lab
+    state: directory
+    mode: "0755"
+
+- name: Record whether the lab VLANs have internet access
+  ansible.builtin.copy:
+    dest: /etc/oscp-lab/internet
+    content: "{{ 'on' if lab_internet_enabled | bool else 'off' }}\n"
+    mode: "0644"

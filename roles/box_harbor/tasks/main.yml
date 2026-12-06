@@ -1,0 +1,136 @@
+---
+# SPOILER: configuration of HARBOR.
+
+# --- Local user ------------------------------------------------------------------------
+- name: Local user
+  ansible.windows.win_user:
+    name: "{{ harbor_user }}"
+    fullname: Adrian Cole
+    description: HR recruiter
+    password: "{{ harbor_user_password }}"
+    password_never_expires: true
+    groups: [Users]
+    groups_action: add
+    state: present
+
+- name: Create the user's profile
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: profile.yml
+  vars:
+    profile_user: "{{ harbor_user }}"
+    profile_password: "{{ harbor_user_password }}"
+
+# --- Shares reachable without credentials ------------------------------------------------
+- name: Share folders
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop: ['C:\Shares\Public', 'C:\Shares\Submissions']
+
+- name: Public readme
+  ansible.windows.win_copy:
+    src: README.txt
+    dest: 'C:\Shares\Public\README.txt'
+
+- name: Allow guest and anonymous access
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      & net.exe user Guest /active:yes | Out-Null
+      $lsa = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
+      Set-ItemProperty $lsa -Name LimitBlankPasswordUse -Value 0 -Type DWord
+      Set-ItemProperty $lsa -Name EveryoneIncludesAnonymous -Value 1 -Type DWord
+      Set-ItemProperty $lsa -Name RestrictAnonymous -Value 0 -Type DWord
+      $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+      Set-ItemProperty $srv -Name RestrictNullSessAccess -Value 0 -Type DWord
+      Set-ItemProperty $srv -Name NullSessionShares -Value @('Public', 'Submissions') -Type MultiString
+      & icacls.exe 'C:\Shares\Public' /grant '*S-1-1-0:(OI)(CI)RX' '*S-1-5-7:(OI)(CI)RX' | Out-Null
+      & icacls.exe 'C:\Shares\Submissions' /grant '*S-1-1-0:(OI)(CI)M' '*S-1-5-7:(OI)(CI)M' | Out-Null
+      if (-not (Get-SmbShare -Name Public -ErrorAction SilentlyContinue)) {
+        New-SmbShare -Name Public -Path 'C:\Shares\Public' -ReadAccess 'Everyone', 'NT AUTHORITY\ANONYMOUS LOGON' | Out-Null
+      }
+      if (-not (Get-SmbShare -Name Submissions -ErrorAction SilentlyContinue)) {
+        New-SmbShare -Name Submissions -Path 'C:\Shares\Submissions' -ChangeAccess 'Everyone', 'NT AUTHORITY\ANONYMOUS LOGON' | Out-Null
+      }
+      $Ansible.Changed = $false
+
+- name: Let the Guest account log on over the network
+  ansible.windows.win_user_right:
+    name: SeDenyNetworkLogonRight
+    users: [Guest]
+    action: remove
+
+# --- Simulated user who opens submitted shortcuts --------------------------------------------
+- name: Reviewer folders
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop: ["{{ harbor_bot_dir }}", "{{ harbor_bot_dir }}\\processed"]
+
+- name: Reviewer script
+  ansible.windows.win_copy:
+    src: review.ps1
+    dest: "{{ harbor_bot_dir }}\\review.ps1"
+
+- name: Reviewer folder permissions
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: "{{ harbor_bot_dir }}"
+      User: "{{ harbor_user }}"
+    script: |
+      param([string]$Dir, [string]$User)
+      & icacls.exe $Dir /grant "${env:COMPUTERNAME}\${User}:(OI)(CI)M" | Out-Null
+      $Ansible.Changed = $false
+
+- name: Run the reviewer as the user
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: user_task.yml
+  vars:
+    ut_name: HR Submission Review
+    ut_user: "{{ harbor_user }}"
+    ut_password: "{{ harbor_user_password }}"
+    ut_execute: powershell.exe
+    ut_arguments: "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File {{ harbor_bot_dir }}\\review.ps1"
+
+# --- Sync agent service ----------------------------------------------------------------------
+- name: Service folder
+  ansible.windows.win_file:
+    path: "{{ harbor_service_dir }}"
+    state: directory
+
+- name: Service binary
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: stub.yml
+  vars:
+    stub_out: "{{ harbor_service_exe }}"
+
+- name: Service
+  ansible.windows.win_powershell:
+    parameters:
+      Exe: "{{ harbor_service_exe }}"
+    script: |
+      param([string]$Exe)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-Service -Name HarborSync -ErrorAction SilentlyContinue)) {
+        # Deliberately unquoted image path.
+        New-Service -Name HarborSync -DisplayName 'Harbor Sync Agent' `
+          -Description 'Keeps shipping manifests in sync with the port authority.' `
+          -BinaryPathName $Exe -StartupType Automatic | Out-Null
+        $Ansible.Changed = $true
+      }
+      # Users may add files to the parent folder (not inherited by its contents)...
+      & icacls.exe 'C:\Program Files\Harbor Tools' /grant 'BUILTIN\Users:(W)' | Out-Null
+      # ...and may stop/start the service.
+      & sc.exe sdset HarborSync 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRRC;;;AU)' | Out-Null
+      if ((Get-Service HarborSync).Status -ne 'Running') { Start-Service HarborSync }
+
+- name: Open ports
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: firewall.yml
+  vars:
+    fw_tcp_ports: [135, 139, 445]

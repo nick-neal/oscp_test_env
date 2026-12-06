@@ -1,0 +1,19 @@
+---
+# New attempt: every target goes back to its pre-flag snapshot, gets new flags and a
+# new 'exam-ready' snapshot. The scoreboard archives the previous attempt.
+- name: Roll the targets back to before any flags were placed
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Roll back to 'provisioned' and boot
+      ansible.builtin.include_role:
+        name: pve_vms
+        tasks_from: rollback.yml
+      vars:
+        snapshot_name: "{{ lab_snapshot_provisioned }}"
+
+- name: New flags
+  ansible.builtin.import_playbook: 30_flags.yml
+
+- name: Snapshot and lock down
+  ansible.builtin.import_playbook: 40_finalize.yml

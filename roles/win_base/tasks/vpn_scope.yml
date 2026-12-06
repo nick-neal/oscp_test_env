@@ -1,0 +1,21 @@
+---
+# Every enabled inbound allow rule scoped to LocalSubnet also gets the VPN network.
+- name: Widen local-subnet rules to the VPN network
+  ansible.windows.win_powershell:
+    parameters:
+      Extra: ["{{ lab_vpn_network }}"]
+    script: |
+      param([string[]]$Extra)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $filters = Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow |
+        Get-NetFirewallAddressFilter
+      foreach ($f in $filters) {
+        $remote = @($f.RemoteAddress)
+        if ($remote -notcontains 'LocalSubnet' -and $remote -notcontains 'LocalSubnet4') { continue }
+        $missing = @($Extra | Where-Object { $remote -notcontains $_ })
+        if ($missing.Count -gt 0) {
+          $f | Set-NetFirewallAddressFilter -RemoteAddress ($remote + $missing)
+          $Ansible.Changed = $true
+        }
+      }

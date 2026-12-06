@@ -1,0 +1,13 @@
+body { margin: 0; font-family: "Helvetica Neue", Arial, sans-serif; background: #f3f4f6; color: #222; }
+header { background: #2f3e46; color: #fff; padding: 18px 36px; display: flex; justify-content: space-between; align-items: center; }
+header h1 { margin: 0; font-size: 22px; }
+header a { color: #cfe3ea; text-decoration: none; margin-left: 16px; }
+main { max-width: 880px; margin: 28px auto; background: #fff; padding: 24px 32px; border-radius: 6px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e3e3e3; }
+.error { color: #a12; font-family: monospace; }
+.notice { background: #eef6ee; padding: 8px 12px; border-left: 4px solid #4a8; }
+.price { font-weight: bold; }
+form p { margin: 10px 0; }
+input[type=text], input[type=password] { padding: 6px; width: 260px; }
+footer { text-align: center; color: #888; font-size: 12px; padding: 20px; }

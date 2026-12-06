@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+{% set netplan__network = {'version': 2, 'ethernets': netplan_interfaces} %}
+{% if netplan_vlans %}
+{% set _ = netplan__network.update({'vlans': netplan_vlans}) %}
+{% endif %}
+{{ {'network': netplan__network} | to_nice_yaml(indent=2, sort_keys=false) }}

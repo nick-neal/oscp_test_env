@@ -1,0 +1,12 @@
+---
+ad_domain: ironbridge.lab
+ad_netbios: IRONBRIDGE
+ad_dc_ip: "{{ lab_networks.internal.base }}.30"
+ad_admin_password: "{{ hostvars['ib-dc01']['ansible_password'] }}"
+ad_dsrm_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/ib-dc01-dsrm',
+            length=20, chars=['ascii_letters', 'digits']) }}-Lab9
+
+# "Assumed breach" starting credentials, shown on the scoreboard like the real exam.
+ad_assumed_breach_user: j.hale
+ad_assumed_breach_password: Hale-Welcome-42

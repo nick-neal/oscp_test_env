@@ -1,0 +1,10 @@
+---
+# SPOILER: configuration of BEACON.
+beacon_app_user: kai
+beacon_app_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/beacon-kai', length=20, chars=['ascii_letters', 'digits']) }}-Bc4
+beacon_backup_user: backupadm
+beacon_backup_password: "B3acon-Backup#2024"
+beacon_app_dir: 'C:\Apps\NetTools'
+beacon_app_exe: 'C:\Apps\NetTools\nettools.exe'
+beacon_app_port: 8080

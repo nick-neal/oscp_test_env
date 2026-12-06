@@ -1,0 +1,15 @@
+---
+lab_set: infra
+lab_group: infra
+lab_os_label: Linux
+lab_order: 0
+vm:
+  id: 1505
+  memory: 1024
+  cores: 2
+  disk: 10
+  nics:
+    - net: exam
+      ip: "{{ lab_networks.exam.base }}.5"
+      gateway: true
+ansible_host: "{{ vm.nics[0].ip }}"

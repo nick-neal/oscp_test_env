@@ -1,0 +1,321 @@
+---
+# ##############################################################################
+#  SPOILER FILE: this is the answer key's skeleton. Every flag, where it lives
+#  and what it proves. Don't read it before you sit the exam.
+# ##############################################################################
+#
+# kind:    local | proof | milestone (milestones are worth 0 points, diagnostic only)
+# set:     exam (scored, 100 points) | extended (practice range, not scored)
+# topics:  syllabus topic ids this flag demonstrates (the hop that reaches it)
+# place:   type file   -> written by the generic flags role (Linux: owner/group/mode,
+#                         Windows: optional icacls grants with inheritance removed)
+#          type custom -> written by roles/<box_role>/tasks/flags.yml
+scoring_flags:
+  # ============================ AD set (40 points) ============================
+  - id: ib-ms01.proof
+    host: ib-ms01
+    set: exam
+    kind: proof
+    points: 10
+    topics: [winpe.service_binary]
+    note: Replaced a service binary that low-privileged users could modify.
+    place: {type: file, path: 'C:\Users\Administrator\Desktop\proof.txt'}
+
+  - id: ib-dc01.m1
+    host: ib-dc01
+    set: exam
+    kind: milestone
+    topics: [ad.asrep]
+    note: Recovered the password of an account without Kerberos pre-authentication.
+    place: {type: file, path: 'C:\Shares\Home\t.mercer\milestone.txt'}
+
+  - id: ib-dc01.m2
+    host: ib-dc01
+    set: exam
+    kind: milestone
+    topics: [ad.spray]
+    note: Found a default password and sprayed it across the domain.
+    place: {type: file, path: 'C:\Shares\Home\p.nguyen\milestone.txt'}
+
+  - id: ib-dc01.m3
+    host: ib-dc01
+    set: exam
+    kind: milestone
+    topics: [ad.kerberoast]
+    note: Kerberoasted a service account and cracked the ticket.
+    place: {type: file, path: 'C:\Shares\Home\svc_sql\milestone.txt'}
+
+  - id: ib-ms02.local
+    host: ib-ms02
+    set: exam
+    kind: local
+    points: 0
+    topics: [tunnel.pivot, ad.mssql]
+    note: Pivoted into the internal network and turned database access into command execution.
+    place:
+      type: file
+      path: 'C:\local.txt'
+      acl: ['*S-1-5-18:F', '*S-1-5-32-544:F', 'NT SERVICE\MSSQL$SQLEXPRESS:R']
+
+  - id: ib-ms02.proof
+    host: ib-ms02
+    set: exam
+    kind: proof
+    points: 10
+    topics: [winpe.seimpersonate]
+    note: Abused SeImpersonatePrivilege from a service account to reach SYSTEM.
+    place: {type: file, path: 'C:\Users\Administrator\Desktop\proof.txt'}
+
+  - id: ib-dc01.m4
+    host: ib-dc01
+    set: exam
+    kind: milestone
+    topics: [ad.cred_dump]
+    note: Dumped a logged-on user's credentials from memory on a compromised server.
+    place: {type: file, path: 'C:\Shares\Home\r.vance\milestone.txt'}
+
+  - id: ib-dc01.m5
+    host: ib-dc01
+    set: exam
+    kind: milestone
+    topics: [ad.enum, ad.acl_abuse]
+    note: Found and abused a GenericAll ACL edge over another account.
+    place: {type: file, path: 'C:\Shares\Home\svc_deploy\milestone.txt'}
+
+  - id: ib-dc01.proof
+    host: ib-dc01
+    set: exam
+    kind: proof
+    points: 20
+    topics: [ad.dcsync, ad.pth]
+    note: Used replication rights to DCSync, then passed the hash to the domain controller.
+    place: {type: file, path: 'C:\Users\Administrator\Desktop\proof.txt'}
+
+  # ======================= Standalone: lantern (20 points) =======================
+  - id: lantern.m1
+    host: lantern
+    set: exam
+    kind: milestone
+    topics: [exploit.public]
+    note: Used a public exploit for a known CVE to read arbitrary files.
+    place: {type: custom}
+
+  - id: lantern.local
+    host: lantern
+    set: exam
+    kind: local
+    points: 10
+    topics: [pw.crack_sshkey]
+    note: Recovered and cracked an encrypted SSH private key.
+    place: {type: file, path: /home/dmitri/local.txt, owner: dmitri, mode: "0600"}
+
+  - id: lantern.proof
+    host: lantern
+    set: exam
+    kind: proof
+    points: 10
+    topics: [linpe.cron]
+    note: Spotted a root cron job by watching processes and hijacked its script.
+    place: {type: file, path: /root/proof.txt}
+
+  # ======================= Standalone: quarry (20 points) ========================
+  - id: quarry.m1
+    host: quarry
+    set: exam
+    kind: milestone
+    topics: [recon.vhost]
+    note: Discovered a virtual host that isn't linked from the main site.
+    place: {type: file, path: /etc/portal/build-id, group: www-data, mode: "0640"}
+
+  - id: quarry.m2
+    host: quarry
+    set: exam
+    kind: milestone
+    topics: [web.sqli]
+    note: Extracted database contents through UNION-based SQL injection.
+    place: {type: custom}
+
+  - id: quarry.m3
+    host: quarry
+    set: exam
+    kind: milestone
+    topics: [pw.crack_web, recon.web_content]
+    note: Cracked a web password hash and found the unlinked admin area.
+    place: {type: file, path: /etc/portal/license.key, group: www-data, mode: "0640"}
+
+  - id: quarry.local
+    host: quarry
+    set: exam
+    kind: local
+    points: 10
+    topics: [web.upload]
+    note: Bypassed an upload filter to get code execution.
+    place: {type: file, path: /var/www/local.txt, owner: www-data, mode: "0400"}
+
+  - id: quarry.m4
+    host: quarry
+    set: exam
+    kind: milestone
+    topics: [linpe.cred_reuse]
+    note: Reused a credential from an application config file for a system account.
+    place: {type: file, path: /home/marcus/milestone.txt, owner: marcus, mode: "0600"}
+
+  - id: quarry.proof
+    host: quarry
+    set: exam
+    kind: proof
+    points: 10
+    topics: [linpe.sudo]
+    note: Escaped from a sudo-permitted program (GTFOBins).
+    place: {type: file, path: /root/proof.txt}
+
+  # ======================= Standalone: foundry (20 points) =======================
+  - id: foundry.m1
+    host: foundry
+    set: exam
+    kind: milestone
+    topics: [web.sqli]
+    note: Pulled data out of the database through SQL injection in a search field.
+    place: {type: custom}
+
+  - id: foundry.local
+    host: foundry
+    set: exam
+    kind: local
+    points: 10
+    topics: [web.sqli_rce]
+    note: Turned SQL injection into code execution by writing a file into the web root.
+    place: {type: file, path: /var/www/local.txt, owner: www-data, mode: "0400"}
+
+  - id: foundry.proof
+    host: foundry
+    set: exam
+    kind: proof
+    points: 10
+    topics: [linpe.suid]
+    note: Hijacked the PATH of a SUID binary that runs a program by relative name.
+    place: {type: file, path: /root/proof.txt}
+
+  # ===================== Extended range: orchard (practice) ======================
+  - id: orchard.m1
+    host: orchard
+    set: extended
+    kind: milestone
+    topics: [web.lfi]
+    note: Read local files through a file inclusion with a naive traversal filter.
+    place: {type: custom}
+
+  - id: orchard.local
+    host: orchard
+    set: extended
+    kind: local
+    points: 0
+    topics: [web.lfi_rce]
+    note: Turned file inclusion into code execution.
+    place: {type: file, path: /var/www/local.txt, owner: www-data, mode: "0400"}
+
+  - id: orchard.m2
+    host: orchard
+    set: extended
+    kind: milestone
+    topics: [recon.snmp]
+    note: Pulled a password out of SNMP process listings.
+    place: {type: file, path: /home/oliver/milestone.txt, owner: oliver, mode: "0600"}
+
+  - id: orchard.proof
+    host: orchard
+    set: extended
+    kind: proof
+    points: 0
+    topics: [linpe.capabilities]
+    note: Abused a file capability to become root.
+    place: {type: file, path: /root/proof.txt}
+
+  # ===================== Extended range: kestrel (practice) ======================
+  - id: kestrel.m1
+    host: kestrel
+    set: extended
+    kind: milestone
+    topics: [recon.smtp, pw.online]
+    note: Enumerated users over SMTP, then brute-forced a network login.
+    place: {type: file, path: /home/sofia/milestone.txt, owner: sofia, mode: "0644"}
+
+  - id: kestrel.m2
+    host: kestrel
+    set: extended
+    kind: milestone
+    topics: [pw.crack_zip]
+    note: Cracked a password-protected archive.
+    place: {type: custom}
+
+  - id: kestrel.local
+    host: kestrel
+    set: extended
+    kind: local
+    points: 0
+    topics: [exploit.app_abuse]
+    note: Deployed a malicious package through an application manager.
+    place: {type: file, path: /var/lib/tomcat9/local.txt, owner: tomcat, mode: "0400"}
+
+  - id: kestrel.proof
+    host: kestrel
+    set: extended
+    kind: proof
+    points: 0
+    topics: [linpe.nfs]
+    note: Abused an NFS export with no_root_squash.
+    place: {type: file, path: /root/proof.txt}
+
+  # ===================== Extended range: beacon (practice) =======================
+  - id: beacon.local
+    host: beacon
+    set: extended
+    kind: local
+    points: 0
+    topics: [web.cmdi]
+    note: Exploited OS command injection in a web application.
+    place: {type: file, path: 'C:\Users\kai\Desktop\local.txt'}
+
+  - id: beacon.m1
+    host: beacon
+    set: extended
+    kind: milestone
+    topics: [winpe.stored_creds]
+    note: Found credentials in a user's PowerShell history.
+    place: {type: file, path: 'C:\Users\backupadm\Desktop\milestone.txt'}
+
+  - id: beacon.proof
+    host: beacon
+    set: extended
+    kind: proof
+    points: 0
+    topics: [winpe.sebackup]
+    note: Used SeBackupPrivilege to pull the SAM, then passed the hash.
+    place: {type: file, path: 'C:\Users\Administrator\Desktop\proof.txt'}
+
+  # ===================== Extended range: harbor (practice) =======================
+  - id: harbor.m1
+    host: harbor
+    set: extended
+    kind: milestone
+    topics: [recon.smb]
+    note: Enumerated an SMB share without credentials.
+    place: {type: file, path: 'C:\Shares\Public\milestone.txt'}
+
+  - id: harbor.local
+    host: harbor
+    set: extended
+    kind: local
+    points: 0
+    topics: [client.shortcut]
+    note: Got a simulated user to open a malicious Windows shortcut.
+    place: {type: file, path: 'C:\Users\adrian\Desktop\local.txt'}
+
+  - id: harbor.proof
+    host: harbor
+    set: extended
+    kind: proof
+    points: 0
+    topics: [winpe.unquoted_path]
+    note: Exploited an unquoted service path.
+    place: {type: file, path: 'C:\Users\Administrator\Desktop\proof.txt'}

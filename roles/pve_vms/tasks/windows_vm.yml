@@ -1,0 +1,66 @@
+---
+- name: Check whether the VM exists
+  ansible.builtin.command: qm status {{ hostvars[vm_host].vm.id }}
+  register: pve_vms_win_status
+  changed_when: false
+  failed_when: false
+
+- name: Build answer media and create the VM
+  when: pve_vms_win_status.rc != 0
+  vars:
+    vmc: "{{ hostvars[vm_host].vm }}"
+    win_admin_password: "{{ hostvars[vm_host].ansible_password }}"
+    unattend_dir: "{{ pve_work_dir }}/unattend/{{ vm_host }}"
+    unattend_iso: "oscp-unattend-{{ vm_host }}.iso"
+  block:
+    - name: Answer file directory
+      ansible.builtin.file:
+        path: "{{ unattend_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Render autounattend.xml
+      ansible.builtin.template:
+        src: autounattend.xml.j2
+        dest: "{{ unattend_dir }}/autounattend.xml"
+        mode: "0600"
+      no_log: true
+
+    - name: Render the first-logon bootstrap script
+      ansible.builtin.template:
+        src: bootstrap.ps1.j2
+        dest: "{{ unattend_dir }}/bootstrap.ps1"
+        mode: "0600"
+
+    - name: Build the answer-file ISO
+      ansible.builtin.command: >-
+        xorriso -as mkisofs -J -r -V OSCPLAB -o {{ pve_iso_dir }}/{{ unattend_iso }} {{ unattend_dir }}
+      changed_when: true
+
+    - name: Create the VM
+      ansible.builtin.command: >-
+        qm create {{ vmc.id }} --name {{ vm_host }} --ostype win11 --machine pc --bios seabios
+        --cpu {{ pve_cpu_type }} --cores {{ vmc.cores }} --memory {{ vmc.memory }} --balloon 0
+        --localtime 0 --tablet 1 --vga std --agent 0 --tags oscp-lab --onboot 0
+        --sata0 {{ pve_storage }}:{{ vmc.disk }}
+        --ide2 {{ pve_iso_storage }}:iso/{{ win_iso_file }},media=cdrom
+        --ide3 {{ pve_iso_storage }}:iso/{{ unattend_iso }},media=cdrom
+        {% for nic in vmc.nics %}
+        --net{{ loop.index0 }} e1000e={{ vmc.id | oscp_mac(loop.index0) }},bridge={{ lab_bridge }},tag={{ lab_networks[nic.net].vlan }}
+        {% endfor %}
+        --boot order=sata0;ide2
+      changed_when: true
+
+    - name: Start the installation
+      ansible.builtin.command: qm start {{ vmc.id }}
+      changed_when: true
+
+- name: Make sure the VM is running
+  ansible.builtin.shell: |
+    set -e
+    if [ "$(qm status {{ hostvars[vm_host].vm.id }} | awk '{print $2}')" != running ]; then
+      qm start {{ hostvars[vm_host].vm.id }}
+      echo started
+    fi
+  register: pve_vms_win_start
+  changed_when: "'started' in pve_vms_win_start.stdout"

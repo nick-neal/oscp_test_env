@@ -1,0 +1,37 @@
+##################### Grafana Configuration #####################
+# Managed by the platform team - local edits will be overwritten.
+; instance_id = {{ lantern_instance_id }}
+
+[paths]
+data = /var/lib/grafana
+logs = /var/log/grafana
+plugins = /var/lib/grafana/plugins
+provisioning = /etc/grafana/provisioning
+
+[server]
+protocol = http
+http_port = 3000
+domain = lantern.lab
+
+[database]
+type = sqlite3
+path = grafana.db
+
+[security]
+admin_user = admin
+admin_password = {{ lantern_grafana_admin_password }}
+disable_gravatar = true
+
+[users]
+allow_sign_up = false
+
+[auth.anonymous]
+enabled = false
+
+[analytics]
+reporting_enabled = false
+check_for_updates = false
+
+[log]
+mode = file
+level = info

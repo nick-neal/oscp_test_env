@@ -1,0 +1,22 @@
+---
+# The lab router: created first, because every other VM gets its address from it and
+# the Proxmox host reaches the lab through it. `make router` re-runs just this (for
+# example after adding a VPN client to lab_vpn_clients).
+- name: Create the lab router VM
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Router VM
+      ansible.builtin.include_role:
+        name: pve_vms
+        tasks_from: router.yml
+      loop: "{{ groups['routers'] }}"
+      loop_control:
+        loop_var: vm_host
+
+- name: Configure the lab router
+  hosts: routers
+  gather_facts: false
+  roles:
+    - linux_base
+    - lab_router

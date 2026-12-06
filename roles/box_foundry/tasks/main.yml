@@ -1,0 +1,154 @@
+---
+# SPOILER: configuration of FOUNDRY.
+- name: Packages
+  ansible.builtin.apt:
+    name: [apache2, php, libapache2-mod-php, php-mysql, mariadb-server]
+    state: present
+    lock_timeout: 900
+
+# --- Database ------------------------------------------------------------------------------
+- name: Database server settings
+  ansible.builtin.copy:
+    dest: /etc/mysql/mariadb.conf.d/60-foundry.cnf
+    content: |
+      [mysqld]
+      bind-address = 127.0.0.1
+      # The catalogue importer reads and writes CSV files anywhere on disk.
+      secure-file-priv = ""
+    mode: "0644"
+  notify: Restart mariadb
+
+- name: Database server running
+  ansible.builtin.systemd:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Apply pending database restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Schema and data
+  ansible.builtin.template:
+    src: foundry.sql.j2
+    dest: /root/foundry.sql
+    mode: "0600"
+  no_log: true
+
+- name: Load schema and data
+  ansible.builtin.shell: mysql < /root/foundry.sql && rm -f /root/foundry.sql
+  changed_when: true
+
+# --- Web -------------------------------------------------------------------------------------
+- name: Web root
+  ansible.builtin.file:
+    path: "{{ foundry_webroot }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Site files
+  ansible.builtin.copy:
+    src: site/{{ item }}
+    dest: "{{ foundry_webroot }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [index.php, search.php, style.css]
+
+- name: No default Apache page
+  ansible.builtin.file:
+    path: "{{ foundry_webroot }}/index.html"
+    state: absent
+
+- name: Database settings for the site
+  ansible.builtin.template:
+    src: config.php.j2
+    dest: "{{ foundry_webroot }}/config.php"
+    owner: root
+    group: www-data
+    mode: "0640"
+  no_log: true
+
+# "Staging folder for the catalogue importer" - writable by everyone.
+- name: Image staging folder
+  ansible.builtin.file:
+    path: "{{ foundry_staging }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0777"
+
+- name: A few staged images
+  ansible.builtin.copy:
+    src: uploads/{{ item }}
+    dest: "{{ foundry_staging }}/{{ item }}"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+  loop: [cast-0041.gif, cast-0057.gif, cast-0112.gif]
+
+- name: Directory listing for the staging folder only
+  ansible.builtin.template:
+    src: foundry.conf.j2
+    dest: /etc/apache2/conf-available/foundry.conf
+    mode: "0644"
+  notify: Restart apache
+
+- name: Enable that configuration
+  ansible.builtin.command: a2enconf foundry
+  args:
+    creates: /etc/apache2/conf-enabled/foundry.conf
+  notify: Restart apache
+
+- name: Apache running
+  ansible.builtin.systemd:
+    name: apache2
+    state: started
+    enabled: true
+
+# --- Backup helper (built here, compiler removed afterwards) ---------------------------------
+- name: Is the backup helper already built?
+  ansible.builtin.stat:
+    path: "{{ foundry_suid_binary }}"
+  register: foundry_helper
+
+- name: Build the backup helper
+  when: not foundry_helper.stat.exists
+  block:
+    - name: Compiler
+      ansible.builtin.apt:
+        name: [gcc, libc6-dev]
+        state: present
+        lock_timeout: 900
+
+    - name: Source
+      ansible.builtin.copy:
+        src: catalogue-backup.c
+        dest: /root/catalogue-backup.c
+        mode: "0600"
+
+    - name: Compile
+      ansible.builtin.command: gcc -O2 -o {{ foundry_suid_binary }} /root/catalogue-backup.c
+      changed_when: true
+
+    - name: Remove the source
+      ansible.builtin.file:
+        path: /root/catalogue-backup.c
+        state: absent
+
+- name: Backup helper runs as root for everyone
+  ansible.builtin.file:
+    path: "{{ foundry_suid_binary }}"
+    owner: root
+    group: root
+    mode: "04755"
+
+- name: No compiler left on the box
+  ansible.builtin.apt:
+    name: [gcc, gcc-11]
+    state: absent
+    lock_timeout: 900
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers

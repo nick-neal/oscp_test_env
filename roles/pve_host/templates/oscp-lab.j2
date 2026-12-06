@@ -1,0 +1,115 @@
+#!/bin/bash
+# Managed by Ansible (oscp-lab). Day-to-day helper for the mock exam lab.
+set -euo pipefail
+
+SNAP="{{ lab_snapshot_ready }}"
+FIRST="{{ groups['ad_dc'][0] }}"
+ROUTER="{{ groups['routers'][0] }}"
+ROUTER_IP="{{ router_lan_ip }}"
+SSH_KEY="{{ lab_ssh_key | realpath }}"
+declare -A VMID=(
+{% for h in lab_all_vm_hosts %}
+  [{{ h }}]={{ hostvars[h].vm.id }}
+{% endfor %}
+)
+# Targets in boot order (domain controller first). The router and the scoreboard are
+# never reverted.
+TARGETS=({{ lab_target_hosts | join(' ') }})
+ALL=({{ lab_all_vm_hosts | join(' ') }})
+
+usage() {
+  cat <<EOF
+Usage: oscp-lab <command> [box|all]
+
+  status              power state of every lab VM
+  boxes               list box names
+  revert <box|all>    roll back to the '$SNAP' snapshot and boot it (the exam's "revert" button)
+  start <box|all>     power on
+  shutdown <box|all>  clean shutdown
+  stop <box|all>      hard power-off
+  firewall            show the router's firewall rules
+  vpn                 show who is connected to the VPN
+EOF
+}
+
+state() { qm status "$1" 2>/dev/null | awk '{print $2}'; }
+
+pick() {  # pick <name|all> <all-list...>
+  local want="$1"; shift
+  if [ "$want" = all ]; then echo "$@"; return; fi
+  if [ -z "${VMID[$want]:-}" ]; then echo "unknown box: $want (try: oscp-lab boxes)" >&2; exit 2; fi
+  echo "$want"
+}
+
+need_arg() { [ -n "${1:-}" ] || { usage; exit 2; }; }
+
+on_router() {
+  ssh -q -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null "rangeadmin@$ROUTER_IP" "$@"
+}
+
+# Boxes get their address from the router (DHCP), so it has to be up first.
+router_up() {
+  local id=${VMID[$ROUTER]}
+  if [ "$(state "$id")" != running ]; then
+    echo "[*] starting the router first"
+    qm start "$id" >/dev/null
+    sleep 30
+  fi
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  status)
+    printf '%-12s %-6s %s\n' BOX VMID STATE
+    for b in "${ALL[@]}"; do printf '%-12s %-6s %s\n' "$b" "${VMID[$b]}" "$(state "${VMID[$b]}")"; done
+    ;;
+  boxes)
+    printf '%s\n' "${TARGETS[@]}"
+    ;;
+  revert)
+    need_arg "${2:-}"
+    if [ "$2" = scoreboard ]; then echo "The scoreboard is not reverted (it holds your progress)." >&2; exit 2; fi
+    if [ "$2" = "$ROUTER" ]; then echo "The router is not reverted (it holds the VPN)." >&2; exit 2; fi
+    boxes=$(pick "$2" "${TARGETS[@]}")
+    router_up
+    for b in $boxes; do
+      id=${VMID[$b]}
+      echo "[*] reverting $b ($id) to '$SNAP'"
+      if [ "$(state "$id")" != stopped ]; then qm stop "$id" --skiplock 1 >/dev/null; fi
+      qm rollback "$id" "$SNAP"
+    done
+    for b in $boxes; do
+      id=${VMID[$b]}
+      if [ "$(state "$id")" != running ]; then qm start "$id" >/dev/null; fi
+      if [ "$b" = "$FIRST" ] && [ "$2" = all ]; then echo "[*] giving the domain controller a head start"; sleep 60; fi
+    done
+    echo "[+] done. Windows boxes need a few minutes before every service is up."
+    ;;
+  start)
+    need_arg "${2:-}"
+    boxes=$(pick "$2" "${ALL[@]}")
+    router_up
+    for b in $boxes; do
+      id=${VMID[$b]}
+      if [ "$(state "$id")" != running ]; then echo "[*] starting $b"; qm start "$id" >/dev/null; fi
+    done
+    ;;
+  shutdown)
+    need_arg "${2:-}"
+    for b in $(pick "$2" "${ALL[@]}"); do echo "[*] shutting down $b"; qm shutdown "${VMID[$b]}" --timeout 180 || true; done
+    ;;
+  stop)
+    need_arg "${2:-}"
+    for b in $(pick "$2" "${ALL[@]}"); do echo "[*] stopping $b"; qm stop "${VMID[$b]}" || true; done
+    ;;
+  firewall)
+    on_router sudo nft list ruleset
+    ;;
+  vpn)
+    on_router sudo cat /run/openvpn-server/status-server.log
+    ;;
+  *)
+    usage
+    ;;
+esac

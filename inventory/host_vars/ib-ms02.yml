@@ -1,0 +1,16 @@
+---
+lab_set: exam
+lab_group: ad
+lab_os_label: Windows
+lab_order: 2
+vm:
+  id: 1532
+  memory: 4096
+  cores: 2
+  disk: 60
+  nics:
+    - net: internal
+      ip: "{{ lab_networks.internal.base }}.32"
+      gateway: true
+      dns: ["{{ ad_dc_ip }}"]
+ansible_host: "{{ vm.nics[0].ip }}"

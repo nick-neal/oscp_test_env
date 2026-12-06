@@ -1,0 +1,6 @@
+.secrets/
+.venv/
+collections/
+*.retry
+__pycache__/
+vpn/

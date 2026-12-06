@@ -1,0 +1,123 @@
+---
+# SPOILER: configuration of LANTERN.
+
+# --- Grafana (pinned version) -----------------------------------------------------------
+- name: Grafana dependencies
+  ansible.builtin.apt:
+    name: [adduser, libfontconfig1]
+    state: present
+    lock_timeout: 900
+
+- name: Install Grafana 8.3.0
+  ansible.builtin.apt:
+    deb: "{{ lantern_grafana_deb }}"
+    lock_timeout: 900
+
+- name: Keep that version
+  ansible.builtin.dpkg_selections:
+    name: grafana
+    selection: hold
+
+# Grafana is first started by the flag step, after its config (which carries a flag)
+# is written, so the admin password from the config is the one that sticks.
+- name: Grafana stays stopped until flags are placed
+  ansible.builtin.systemd:
+    name: grafana-server
+    enabled: true
+    state: stopped
+    daemon_reload: true
+
+- name: No database from an earlier start
+  ansible.builtin.file:
+    path: /var/lib/grafana/grafana.db
+    state: absent
+
+# --- User with a carelessly exposed key ------------------------------------------------
+- name: Maintenance group
+  ansible.builtin.group:
+    name: "{{ lantern_maint_group }}"
+
+- name: User account
+  ansible.builtin.user:
+    name: "{{ lantern_user }}"
+    comment: Dmitri Volkov
+    shell: /bin/bash
+    groups: ["{{ lantern_maint_group }}"]
+    password: "*"
+    create_home: true
+
+- name: Home and .ssh readable by everyone
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ lantern_user }}"
+    group: "{{ lantern_user }}"
+    mode: "0755"
+  loop:
+    - /home/{{ lantern_user }}
+    - /home/{{ lantern_user }}/.ssh
+
+- name: Passphrase-protected key (PEM format)
+  ansible.builtin.command: >-
+    ssh-keygen -q -t rsa -b 2048 -m PEM -N {{ lantern_key_passphrase }}
+    -C {{ lantern_user }}@lantern -f /home/{{ lantern_user }}/.ssh/id_rsa
+  args:
+    creates: /home/{{ lantern_user }}/.ssh/id_rsa
+  no_log: true
+
+- name: Authorise the key
+  ansible.builtin.copy:
+    src: /home/{{ lantern_user }}/.ssh/id_rsa.pub
+    dest: /home/{{ lantern_user }}/.ssh/authorized_keys
+    remote_src: true
+    owner: "{{ lantern_user }}"
+    group: "{{ lantern_user }}"
+    mode: "0600"
+
+- name: Private key left world-readable
+  ansible.builtin.file:
+    path: /home/{{ lantern_user }}/.ssh/{{ item }}
+    owner: "{{ lantern_user }}"
+    group: "{{ lantern_user }}"
+    mode: "0644"
+  loop: [id_rsa, id_rsa.pub]
+
+- name: Some lived-in files
+  ansible.builtin.copy:
+    dest: /home/{{ lantern_user }}/notes.txt
+    content: |
+      - grafana dashboards for the warehouse sensors: done
+      - ask ops for a proper backup target for /var/log
+      - logrotate is fine for now, the maint script handles grafana logs
+    owner: "{{ lantern_user }}"
+    group: "{{ lantern_user }}"
+    mode: "0644"
+
+# --- Root maintenance job --------------------------------------------------------------
+- name: Maintenance folder
+  ansible.builtin.file:
+    path: /opt/maint
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Maintenance script, group-writable
+  ansible.builtin.copy:
+    dest: "{{ lantern_maint_script }}"
+    content: |
+      #!/bin/bash
+      # Compress Grafana logs older than a day.
+      find /var/log/grafana -name '*.log.*' -mtime +1 ! -name '*.gz' -exec gzip -q {} \; 2>/dev/null
+      exit 0
+    owner: root
+    group: "{{ lantern_maint_group }}"
+    mode: "0775"
+    force: false
+
+- name: Run it every minute as root (only visible in root's crontab)
+  ansible.builtin.cron:
+    name: maint rotate logs
+    user: root
+    minute: "*"
+    job: /bin/bash {{ lantern_maint_script }} >/dev/null 2>&1

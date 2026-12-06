@@ -1,0 +1,15 @@
+---
+- name: Power off targets
+  ansible.builtin.shell: |
+    id={{ hostvars[item].vm.id }}
+    [ "$(qm status $id | awk '{print $2}')" = stopped ] || qm stop $id --skiplock 1
+  loop: "{{ lab_target_hosts }}"
+  changed_when: true
+
+- name: Roll back to '{{ snapshot_name }}'
+  ansible.builtin.command: qm rollback {{ hostvars[item].vm.id }} {{ snapshot_name }}
+  loop: "{{ lab_target_hosts }}"
+  changed_when: true
+
+- name: Boot targets (domain controller first)
+  ansible.builtin.include_tasks: boot_targets.yml

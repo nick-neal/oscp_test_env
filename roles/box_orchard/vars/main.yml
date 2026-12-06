@@ -1,0 +1,8 @@
+---
+# SPOILER: configuration of ORCHARD.
+orchard_webroot: /var/www/orchard
+orchard_service_user: harvest
+orchard_user: oliver
+orchard_user_password: "Pr3ssLine-Oct#19"
+orchard_api: http://127.0.0.1:8081/api
+orchard_cap_python: /opt/orchard/bin/python3

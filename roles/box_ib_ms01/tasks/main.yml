@@ -1,0 +1,99 @@
+---
+# SPOILER: configuration of IB-MS01.
+- name: Only register the internal address in AD DNS
+  ansible.windows.win_powershell:
+    parameters:
+      Mac: "{{ (vm.id | oscp_mac(0)) | upper | replace(':', '-') }}"
+    script: |
+      param([string]$Mac)
+      $ErrorActionPreference = 'Stop'
+      $a = Get-NetAdapter | Where-Object { $_.MacAddress -eq $Mac }
+      $Ansible.Changed = $false
+      if ($a -and (Get-DnsClient -InterfaceIndex $a.ifIndex).RegisterThisConnectionsAddress) {
+        Set-DnsClient -InterfaceIndex $a.ifIndex -RegisterThisConnectionsAddress $false
+        $Ansible.Changed = $true
+      }
+
+- name: Remote access for the assumed-breach group
+  ansible.windows.win_group_membership:
+    name: "{{ item }}"
+    members: ["{{ ad_netbios }}\\MS01 Remote Access"]
+    state: present
+  loop: [Remote Management Users, Remote Desktop Users]
+
+# --- Onboarding share ------------------------------------------------------------------
+# Single source for the onboarding password: read that one key from the domain
+# controller's role vars as raw YAML (loading the whole file would template values
+# that only make sense on the domain controller).
+- name: Onboarding password from the domain settings
+  ansible.builtin.set_fact:
+    ms01_onboarding_password: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/../box_ib_dc01/vars/main.yml')
+          | from_yaml).dc01_onboarding_password }}
+  no_log: true
+
+- name: Onboarding folder
+  ansible.windows.win_file:
+    path: 'C:\Shares\Onboarding'
+    state: directory
+
+- name: Welcome packet
+  ansible.windows.win_template:
+    src: Welcome_Packet.txt.j2
+    dest: 'C:\Shares\Onboarding\Welcome_Packet.txt'
+
+- name: IT contacts
+  ansible.windows.win_copy:
+    src: IT_Contacts.txt
+    dest: 'C:\Shares\Onboarding\IT_Contacts.txt'
+
+- name: Share it with every domain user
+  ansible.windows.win_powershell:
+    parameters:
+      Domain: "{{ ad_netbios }}"
+    script: |
+      param([string]$Domain)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      & icacls.exe 'C:\Shares\Onboarding' /grant "$Domain\Domain Users:(OI)(CI)RX" | Out-Null
+      if (-not (Get-SmbShare -Name Onboarding -ErrorAction SilentlyContinue)) {
+        New-SmbShare -Name Onboarding -Path 'C:\Shares\Onboarding' -ReadAccess "$Domain\Domain Users" `
+          -FullAccess 'BUILTIN\Administrators' | Out-Null
+        $Ansible.Changed = $true
+      }
+
+# --- IronSync service ------------------------------------------------------------------
+- name: IronSync folder
+  ansible.windows.win_file:
+    path: 'C:\Program Files\IronSync'
+    state: directory
+
+- name: IronSync binary
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: stub.yml
+  vars:
+    stub_out: 'C:\Program Files\IronSync\ironsync.exe'
+
+- name: IronSync service
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-Service -Name IronSync -ErrorAction SilentlyContinue)) {
+        New-Service -Name IronSync -DisplayName 'IronBridge File Sync' `
+          -Description 'Synchronises department shares with the head office.' `
+          -BinaryPathName '"C:\Program Files\IronSync\ironsync.exe"' -StartupType Automatic | Out-Null
+        $Ansible.Changed = $true
+      }
+      # Misconfiguration: any user may modify the binary and restart the service.
+      & icacls.exe 'C:\Program Files\IronSync\ironsync.exe' /grant 'BUILTIN\Users:(M)' | Out-Null
+      & sc.exe sdset IronSync 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRRC;;;AU)' | Out-Null
+      if ((Get-Service IronSync).Status -ne 'Running') { Start-Service IronSync }
+
+- name: Open ports
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: firewall.yml
+  vars:
+    fw_tcp_ports: [135, 445]

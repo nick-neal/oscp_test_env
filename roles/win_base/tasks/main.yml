@@ -1,0 +1,68 @@
+---
+- name: Wait for WinRM
+  ansible.builtin.wait_for_connection:
+    timeout: 3600
+    sleep: 10
+
+- name: Remove Microsoft Defender
+  ansible.windows.win_feature:
+    name: Windows-Defender
+    state: absent
+  register: win_base_defender
+
+- name: Reboot to finish removing Defender (also ends the setup auto-logon session)
+  ansible.windows.win_reboot:
+    reboot_timeout: 1800
+  when: win_base_defender.reboot_required
+
+- name: Baseline registry settings
+  ansible.windows.win_regedit:
+    path: "{{ item.path }}"
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - {path: 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU', name: NoAutoUpdate, data: 1}
+    - {path: 'HKLM:\SYSTEM\CurrentControlSet\Control\TimeZoneInformation', name: RealTimeIsUniversal, data: 1}
+    - {path: 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server', name: fDenyTSConnections, data: 0}
+    - {path: 'HKLM:\SOFTWARE\Microsoft\ServerManager', name: DoNotOpenServerManagerAtLogon, data: 1}
+
+- name: Make sure no auto-logon password is left behind
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    name: DefaultPassword
+    state: absent
+
+- name: Disable the Windows Update service
+  ansible.windows.win_service:
+    name: wuauserv
+    start_mode: disabled
+    state: stopped
+
+- name: Allow ping and RDP
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-NetFirewallRule -Name 'Svc-ICMPv4' -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -Name 'Svc-ICMPv4' -DisplayName 'Svc ICMPv4 echo' -Direction Inbound `
+          -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Any | Out-Null
+        $Ansible.Changed = $true
+      }
+      Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' | Out-Null
+
+- name: Open baseline ports
+  ansible.builtin.include_tasks: firewall.yml
+  vars:
+    fw_tcp_ports: [3389, 5985]
+
+- name: Remove setup leftovers
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - 'C:\Windows\Panther\unattend.xml'
+    - 'C:\Windows\Panther\Unattend\unattend.xml'
+    - 'C:\Windows\Panther\Unattend\autounattend.xml'
+    - 'C:\Windows\System32\Sysprep\unattend.xml'
+    - 'C:\Windows\Temp\lab-bootstrap.log'

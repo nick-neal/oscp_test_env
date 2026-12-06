@@ -1,0 +1,17 @@
+---
+# Create a local user's profile (C:\Users\<name>) by logging on as them once,
+# so files can be placed on their Desktop without Windows later creating
+# C:\Users\<name>.<HOST> instead. Vars: profile_user, profile_password
+- name: Log on once as the user
+  ansible.windows.win_whoami:
+  become: true
+  become_method: runas
+  become_user: "{{ profile_user }}"
+  vars:
+    ansible_become_password: "{{ profile_password }}"
+  no_log: true
+
+- name: Make sure the Desktop exists
+  ansible.windows.win_file:
+    path: 'C:\Users\{{ profile_user }}\Desktop'
+    state: directory

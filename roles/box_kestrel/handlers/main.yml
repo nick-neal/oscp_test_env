@@ -1,0 +1,25 @@
+---
+- name: Restart postfix
+  ansible.builtin.systemd:
+    name: postfix
+    state: restarted
+
+- name: Restart vsftpd
+  ansible.builtin.systemd:
+    name: vsftpd
+    state: restarted
+
+- name: Restart tomcat
+  ansible.builtin.systemd:
+    name: tomcat9
+    state: restarted
+    daemon_reload: true
+
+- name: Reload exports
+  ansible.builtin.command: exportfs -ra
+  changed_when: true
+
+- name: Restart ssh
+  ansible.builtin.systemd:
+    name: ssh
+    state: restarted

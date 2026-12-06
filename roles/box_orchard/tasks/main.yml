@@ -1,0 +1,226 @@
+---
+# SPOILER: configuration of ORCHARD.
+- name: Packages
+  ansible.builtin.apt:
+    name: [apache2, php, libapache2-mod-php, snmpd, libcap2-bin]
+    state: present
+    lock_timeout: 900
+
+# --- Website -----------------------------------------------------------------------------
+- name: Web folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ orchard_webroot }}"
+    - "{{ orchard_webroot }}/pages"
+    - "{{ orchard_webroot }}/assets"
+
+- name: Site files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ orchard_webroot }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - index.php
+    - assets/style.css
+    - pages/home.php
+    - pages/about.php
+    - pages/produce.php
+    - pages/contact.php
+
+- name: Virtual host
+  ansible.builtin.template:
+    src: orchard.conf.j2
+    dest: /etc/apache2/sites-available/orchard.conf
+    mode: "0644"
+  notify: Restart apache
+
+- name: Disable the default site
+  ansible.builtin.command: a2dissite 000-default
+  args:
+    removes: /etc/apache2/sites-enabled/000-default.conf
+  notify: Restart apache
+
+- name: Enable the site
+  ansible.builtin.command: a2ensite orchard
+  args:
+    creates: /etc/apache2/sites-enabled/orchard.conf
+  notify: Restart apache
+
+# "So the status page can show the web logs" - the web server may read /var/log.
+- name: Web server user in the adm group
+  ansible.builtin.user:
+    name: www-data
+    groups: [adm]
+    append: true
+  notify: Restart apache
+
+- name: Apache running
+  ansible.builtin.systemd:
+    name: apache2
+    state: started
+    enabled: true
+
+# --- Accounts ----------------------------------------------------------------------------
+- name: Sync service account (description is set by the flag step)
+  ansible.builtin.user:
+    name: "{{ orchard_service_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/{{ orchard_service_user }}
+    create_home: true
+
+- name: Operations user
+  ansible.builtin.user:
+    name: "{{ orchard_user }}"
+    comment: Oliver Grant
+    shell: /bin/bash
+    password: "{{ orchard_user_password | password_hash('sha512', 'orchardsalt') }}"
+  no_log: true
+
+- name: Operations user's home is private
+  ansible.builtin.file:
+    path: /home/{{ orchard_user }}
+    state: directory
+    owner: "{{ orchard_user }}"
+    group: "{{ orchard_user }}"
+    mode: "0750"
+
+# --- Inventory sync daemon ----------------------------------------------------------------
+- name: Sync folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/orchard, group: "{{ orchard_service_user }}", mode: "0750"}
+    - {path: /opt/orchard, group: root, mode: "0755"}
+    - {path: /opt/orchard/bin, group: root, mode: "0755"}
+
+- name: Sync settings
+  ansible.builtin.copy:
+    dest: /etc/orchard/sync.conf
+    content: |
+      ORCHARD_API={{ orchard_api }}
+      ORCHARD_USER={{ orchard_user }}
+      ORCHARD_PASSWORD='{{ orchard_user_password }}'
+    owner: root
+    group: "{{ orchard_service_user }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart orchard-sync
+
+- name: Sync program
+  ansible.builtin.copy:
+    src: sync.py
+    dest: /opt/orchard/sync.py
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart orchard-sync
+
+- name: Sync launcher
+  ansible.builtin.copy:
+    dest: /opt/orchard/run-sync
+    content: |
+      #!/bin/sh
+      . /etc/orchard/sync.conf
+      exec /usr/bin/python3 /opt/orchard/sync.py --api "$ORCHARD_API" --user "$ORCHARD_USER" --password "$ORCHARD_PASSWORD" --interval 300
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart orchard-sync
+
+- name: Sync service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/orchard-sync.service
+    content: |
+      [Unit]
+      Description=Orchard Valley inventory sync
+      After=network-online.target
+
+      [Service]
+      User={{ orchard_service_user }}
+      Group={{ orchard_service_user }}
+      ExecStart=/opt/orchard/run-sync
+      Restart=always
+      RestartSec=30
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: "0644"
+  notify: Restart orchard-sync
+
+- name: Sync service enabled
+  ansible.builtin.systemd:
+    name: orchard-sync
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# --- SNMP ----------------------------------------------------------------------------------
+- name: SNMP agent configuration
+  ansible.builtin.template:
+    src: snmpd.conf.j2
+    dest: /etc/snmp/snmpd.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart snmpd
+
+- name: SNMP agent enabled
+  ansible.builtin.systemd:
+    name: snmpd
+    enabled: true
+    state: started
+
+# Users only see their own processes; the SNMP agent's group is exempt.
+- name: Look up the SNMP agent's group
+  ansible.builtin.getent:
+    database: group
+    key: Debian-snmp
+
+- name: Hide other users' processes (persistent)
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^proc\s'
+    line: "proc /proc proc defaults,hidepid=2,gid={{ ansible_facts.getent_group['Debian-snmp'][1] }} 0 0"
+  register: orchard_fstab
+
+- name: Hide other users' processes (now)
+  ansible.builtin.command: mount -o remount,hidepid=2,gid={{ ansible_facts.getent_group['Debian-snmp'][1] }} /proc
+  when: orchard_fstab is changed
+  changed_when: true
+
+# --- Python runtime for the sync tooling ----------------------------------------------------
+- name: Find the system Python binary
+  ansible.builtin.stat:
+    path: /usr/bin/python3
+  register: orchard_py
+
+- name: Copy of Python for the operations team
+  ansible.builtin.copy:
+    src: "{{ orchard_py.stat.lnk_source | default('/usr/bin/python3') }}"
+    dest: "{{ orchard_cap_python }}"
+    remote_src: true
+    owner: root
+    group: "{{ orchard_user }}"
+    mode: "0750"
+
+- name: File capability on that copy
+  ansible.builtin.shell: >-
+    getcap {{ orchard_cap_python }} | grep -q cap_setuid
+    || setcap cap_setuid+ep {{ orchard_cap_python }}
+  register: orchard_setcap
+  changed_when: false
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers

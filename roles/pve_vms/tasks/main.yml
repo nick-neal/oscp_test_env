@@ -1,0 +1,34 @@
+---
+# Every lab VM except the router (playbooks/router.yml creates that one first).
+- name: Create Linux VMs
+  ansible.builtin.include_tasks: linux_vm.yml
+  loop: "{{ groups['linux'] | difference(groups['routers']) }}"
+  loop_control:
+    loop_var: vm_host
+
+- name: Create Windows VMs (unattended install from the evaluation ISO)
+  ansible.builtin.include_tasks: windows_vm.yml
+  loop: "{{ groups['windows'] }}"
+  loop_control:
+    loop_var: vm_host
+
+- name: Wait for SSH on the Linux VMs
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: 22
+    timeout: 900
+  loop: "{{ groups['linux'] | difference(groups['routers']) }}"
+
+- name: Wait for WinRM on the Windows VMs (first install takes 15-30 minutes)
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: 5985
+    timeout: 7200
+    sleep: 15
+  loop: "{{ groups['windows'] }}"
+
+- name: Eject install media from Windows VMs
+  ansible.builtin.include_tasks: eject.yml
+  loop: "{{ groups['windows'] }}"
+  loop_control:
+    loop_var: vm_host

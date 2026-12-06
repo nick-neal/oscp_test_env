@@ -1,0 +1,16 @@
+---
+lab_set: extended
+lab_group: extended
+lab_os_label: Windows
+lab_order: 9
+vm:
+  id: 1553
+  memory: 3072
+  cores: 2
+  disk: 60
+  nics:
+    - net: exam
+      ip: "{{ lab_networks.exam.base }}.53"
+      gateway: true
+      dns: ["{{ lab_dns_upstream }}"]
+ansible_host: "{{ vm.nics[0].ip }}"

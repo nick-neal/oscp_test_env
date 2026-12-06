@@ -1,0 +1,21 @@
+---
+# Build the idle service binary at {{ stub_out }}.
+- name: Check for the service binary
+  ansible.windows.win_stat:
+    path: "{{ stub_out }}"
+  register: win_base_stub
+
+- name: Build the service binary
+  when: not win_base_stub.stat.exists
+  block:
+    - name: Stage the service source
+      ansible.windows.win_copy:
+        src: stub_service.cs
+        dest: 'C:\Windows\Temp\stub_service.cs'
+
+    - name: Compile the service
+      ansible.builtin.include_tasks: compile.yml
+      vars:
+        cs_remote: 'C:\Windows\Temp\stub_service.cs'
+        cs_out: "{{ stub_out }}"
+        cs_refs: [System.ServiceProcess.dll]

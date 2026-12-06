@@ -1,0 +1,17 @@
+---
+# Defaults for the netplan role. Both are dicts keyed by interface name, written
+# out as-is under network.ethernets / network.vlans.
+netplan_interfaces:
+  ens18:
+    dhcp4: true
+netplan_vlans: {}
+
+# The file this role owns. On cloud images it replaces cloud-init's own file.
+netplan_config_file: /etc/netplan/50-cloud-init.yaml
+
+# Stop cloud-init from writing its network config again (it would undo this role
+# whenever Proxmox hands the VM a new cloud-init instance id).
+netplan_disable_cloud_init: false
+
+# How a changed config takes effect: apply (netplan apply) or reboot.
+netplan_apply_method: apply

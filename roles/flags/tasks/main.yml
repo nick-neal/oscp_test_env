@@ -1,0 +1,56 @@
+---
+# Writes this box's flags. Expects lab_flags ({flag id: value}) and lab_catalog
+# (scoring/catalog.yml) from playbooks/30_flags.yml. Nothing here is logged.
+- name: This box's flags
+  ansible.builtin.set_fact:
+    flags_here: "{{ lab_catalog | selectattr('host', 'equalto', inventory_hostname) | list }}"
+    flags_windows: "{{ inventory_hostname in groups['windows'] }}"
+  no_log: true
+
+- name: Linux file flags
+  ansible.builtin.copy:
+    dest: "{{ item.place.path }}"
+    content: "{{ lab_flags[item.id] | oscp_flag_text(item.kind) }}\n"
+    owner: "{{ item.place.owner | default('root') }}"
+    group: "{{ item.place.group | default(item.place.owner | default('root')) }}"
+    mode: "{{ item.place.mode | default('0600') }}"
+  loop: "{{ flags_here | selectattr('place.type', 'equalto', 'file') | list }}"
+  when: not flags_windows
+  no_log: true
+
+- name: Windows flag folders exist
+  ansible.windows.win_file:
+    path: "{{ item.place.path | win_dirname }}"
+    state: directory
+  loop: "{{ flags_here | selectattr('place.type', 'equalto', 'file') | list }}"
+  when: flags_windows
+  no_log: true
+
+- name: Windows file flags
+  ansible.windows.win_copy:
+    dest: "{{ item.place.path }}"
+    content: "{{ lab_flags[item.id] | oscp_flag_text(item.kind) }}\r\n"
+  loop: "{{ flags_here | selectattr('place.type', 'equalto', 'file') | list }}"
+  when: flags_windows
+  no_log: true
+
+- name: Windows flag permissions (explicit grants, inheritance removed)
+  ansible.windows.win_powershell:
+    parameters:
+      Path: "{{ item.place.path }}"
+      Grants: "{{ item.place.acl }}"
+    script: |
+      param([string]$Path, [string[]]$Grants)
+      $icaclsArgs = @($Path, '/inheritance:r')
+      foreach ($g in $Grants) { $icaclsArgs += "/grant:r"; $icaclsArgs += $g }
+      & icacls.exe @icaclsArgs | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "icacls failed on $Path ($LASTEXITCODE)" }
+  loop: "{{ flags_here | selectattr('place.type', 'equalto', 'file') | selectattr('place.acl', 'defined') | list }}"
+  when: flags_windows
+  no_log: true
+
+- name: Flags that need box-specific handling
+  ansible.builtin.include_role:
+    name: "{{ box_role }}"
+    tasks_from: flags.yml
+  when: flags_here | selectattr('place.type', 'equalto', 'custom') | list | length > 0

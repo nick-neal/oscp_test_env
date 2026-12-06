@@ -1,0 +1,143 @@
+---
+- name: Read the Proxmox VE version
+  ansible.builtin.command: pveversion
+  register: pve_host_version
+  changed_when: false
+
+- name: Record the Proxmox major version
+  ansible.builtin.set_fact:
+    pve_major: "{{ (pve_host_version.stdout | regex_search('pve-manager/(\\d+)', '\\1') | first) | int }}"
+
+- name: Require Proxmox VE 8 or newer
+  ansible.builtin.assert:
+    that: pve_major | int >= 8
+    fail_msg: "Proxmox VE 8.x or 9.x is required (found: {{ pve_host_version.stdout }})"
+    quiet: true
+
+- name: Install host packages
+  ansible.builtin.apt:
+    name: [xorriso, xz-utils, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create work directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ pve_work_dir }}"
+    - "{{ pve_work_dir }}/images"
+    - "{{ pve_work_dir }}/unattend"
+    - /etc/oscp-lab
+
+# --- Controller key used to manage the Linux VMs -----------------------------------
+- name: Create the secrets directory on the controller
+  ansible.builtin.file:
+    path: "{{ lab_secrets_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  run_once: true
+
+- name: Create the management SSH key on the controller
+  ansible.builtin.command: >-
+    ssh-keygen -q -t ed25519 -N '' -C oscp-lab-rangeadmin -f {{ lab_ssh_key }}
+  args:
+    creates: "{{ lab_ssh_key }}"
+  delegate_to: localhost
+  run_once: true
+
+- name: Put the public key where cloud-init can use it
+  ansible.builtin.copy:
+    src: "{{ lab_ssh_key }}.pub"
+    dest: "{{ pve_work_dir }}/rangeadmin.pub"
+    mode: "0644"
+
+# --- Lab bridge -------------------------------------------------------------------------
+- name: Check the LAN bridge exists
+  ansible.builtin.stat:
+    path: /sys/class/net/{{ lan_bridge }}
+  register: pve_host_lan
+
+- name: Require the LAN bridge
+  ansible.builtin.assert:
+    that: pve_host_lan.stat.exists
+    fail_msg: "lan_bridge '{{ lan_bridge }}' (lab.yml) does not exist on this host."
+    quiet: true
+  tags: [explain]
+
+- name: Define the lab bridge
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces.d/oscp-lab
+    mode: "0644"
+  register: pve_host_bridges
+
+- name: Make sure interfaces.d is sourced
+  ansible.builtin.lineinfile:
+    path: /etc/network/interfaces
+    regexp: '^source\s+/etc/network/interfaces\.d/\*'
+    line: source /etc/network/interfaces.d/*
+  register: pve_host_source
+
+- name: Bring the lab bridge up
+  ansible.builtin.command: ifreload -a
+  when: pve_host_bridges.changed or pve_host_source.changed
+  changed_when: true
+
+# --- Routes to the lab, through the router VM ------------------------------------------
+- name: Route the lab networks through the router
+  ansible.builtin.template:
+    src: oscp-lab-routes.service.j2
+    dest: /etc/systemd/system/oscp-lab-routes.service
+    mode: "0644"
+  notify: Apply lab routes
+
+- name: Enable the lab routes
+  ansible.builtin.systemd:
+    name: oscp-lab-routes
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply route changes now
+  ansible.builtin.meta: flush_handlers
+
+# --- Earlier versions of this lab filtered on this host; the router does that now -------
+- name: Look for the old host firewall
+  ansible.builtin.stat:
+    path: /etc/systemd/system/oscp-lab-fw.service
+  register: pve_host_oldfw
+
+- name: Retire the old host firewall
+  when: pve_host_oldfw.stat.exists
+  block:
+    - name: Stop it (this removes its rules)
+      ansible.builtin.systemd:
+        name: oscp-lab-fw
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove its files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/oscp-lab-fw.service
+        - /usr/local/sbin/oscp-lab-fw
+        - /etc/oscp-lab/fw.conf
+        - /etc/sysctl.d/90-oscp-lab.conf
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+# --- Day-to-day helper -----------------------------------------------------------------
+- name: Install the oscp-lab helper
+  ansible.builtin.template:
+    src: oscp-lab.j2
+    dest: /usr/local/bin/oscp-lab
+    mode: "0755"

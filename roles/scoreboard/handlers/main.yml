@@ -1,0 +1,6 @@
+---
+- name: Restart scoreboard
+  ansible.builtin.systemd:
+    name: scoreboard
+    state: restarted
+    daemon_reload: true

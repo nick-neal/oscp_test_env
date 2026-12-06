@@ -1,0 +1,42 @@
+---
+# A scheduled task that runs as a given user, at boot and every few minutes,
+# with only one instance at a time. Used to simulate users and user-run apps.
+# Vars: ut_name, ut_user, ut_password, ut_execute, ut_arguments (optional),
+#       ut_every_minutes (optional, default 5)
+- name: Allow the account to run batch jobs
+  ansible.windows.win_user_right:
+    name: SeBatchLogonRight
+    users: ["{{ ut_user }}"]
+    action: add
+
+- name: Register the scheduled task
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ ut_name }}"
+      User: "{{ ut_user }}"
+      Password: "{{ ut_password }}"
+      Execute: "{{ ut_execute }}"
+      Arguments: "{{ ut_arguments | default('') }}"
+      EveryMinutes: "{{ ut_every_minutes | default(5) | int }}"
+    script: |
+      param([string]$Name, [string]$User, [string]$Password, [string]$Execute,
+            [string]$Arguments, [int]$EveryMinutes)
+      $ErrorActionPreference = 'Stop'
+      $existing = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
+      if ($Arguments) {
+        $action = New-ScheduledTaskAction -Execute $Execute -Argument $Arguments
+      } else {
+        $action = New-ScheduledTaskAction -Execute $Execute
+      }
+      $atBoot = New-ScheduledTaskTrigger -AtStartup
+      $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+        -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
+      $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
+      Register-ScheduledTask -TaskName $Name -Action $action -Trigger @($atBoot, $repeat) `
+        -Settings $settings -User $User -Password $Password -RunLevel Limited -Force | Out-Null
+      Start-ScheduledTask -TaskName $Name
+      $Ansible.Changed = -not $existing
+  no_log: true

@@ -1,0 +1,181 @@
+---
+# SPOILER: configuration of KESTREL.
+- name: Mail server answers for the company domain
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.q }}"
+    value: "{{ item.v }}"
+    vtype: "{{ item.t }}"
+  loop:
+    - {q: postfix/main_mailer_type, v: Internet Site, t: select}
+    - {q: postfix/mailname, v: "{{ kestrel_domain }}", t: string}
+
+- name: Packages
+  ansible.builtin.apt:
+    name: [postfix, vsftpd, tomcat9, tomcat9-admin, nfs-kernel-server, zip]
+    state: present
+    lock_timeout: 900
+
+# --- Staff accounts --------------------------------------------------------------------
+- name: Staff accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    comment: "{{ item.comment }}"
+    shell: /bin/bash
+    password: "{{ item.password | password_hash('sha512', 'kestrelsalt') }}"
+    update_password: on_create
+  loop: "{{ kestrel_users }}"
+  no_log: true
+
+- name: Staff do not use SSH
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-lab.conf
+    content: "DenyUsers {{ kestrel_users | map(attribute='name') | join(' ') }}\n"
+    mode: "0644"
+  notify: Restart ssh
+
+- name: FTP user's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ kestrel_ftp_user }}"
+    group: "{{ kestrel_ftp_user }}"
+    mode: "0755"
+  loop:
+    - /home/{{ kestrel_ftp_user }}
+    - /home/{{ kestrel_ftp_user }}/backups
+
+# --- Mail ----------------------------------------------------------------------------------
+- name: Postfix settings
+  ansible.builtin.lineinfile:
+    path: /etc/postfix/main.cf
+    regexp: '^{{ item.k }}\s*='
+    line: "{{ item.k }} = {{ item.v }}"
+  loop:
+    - {k: myhostname, v: "mail.{{ kestrel_domain }}"}
+    - {k: mydomain, v: "{{ kestrel_domain }}"}
+    - {k: myorigin, v: "$mydomain"}
+    - {k: mydestination, v: "$myhostname, $mydomain, kestrel, localhost.localdomain, localhost"}
+    - {k: inet_interfaces, v: all}
+    - {k: inet_protocols, v: ipv4}
+    - {k: smtpd_banner, v: "$myhostname ESMTP Postfix (Ubuntu)"}
+    - {k: disable_vrfy_command, v: "no"}
+  notify: Restart postfix
+
+- name: Postfix running
+  ansible.builtin.systemd:
+    name: postfix
+    state: started
+    enabled: true
+
+# --- FTP -------------------------------------------------------------------------------------
+- name: FTP server configuration
+  ansible.builtin.template:
+    src: vsftpd.conf.j2
+    dest: /etc/vsftpd.conf
+    mode: "0644"
+  notify: Restart vsftpd
+
+- name: FTP server running
+  ansible.builtin.systemd:
+    name: vsftpd
+    state: started
+    enabled: true
+
+# --- Application server ---------------------------------------------------------------------
+- name: Application server accounts
+  ansible.builtin.template:
+    src: tomcat-users.xml.j2
+    dest: /etc/tomcat9/tomcat-users.xml
+    owner: root
+    group: tomcat
+    mode: "0640"
+  no_log: true
+  notify: Restart tomcat
+
+- name: Context descriptor folder
+  ansible.builtin.file:
+    path: /etc/tomcat9/Catalina/localhost
+    state: directory
+
+- name: Manager reachable from the network
+  ansible.builtin.template:
+    src: manager.xml.j2
+    dest: /etc/tomcat9/Catalina/localhost/manager.xml
+    owner: root
+    group: tomcat
+    mode: "0644"
+  notify: Restart tomcat
+
+- name: Service override folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/tomcat9.service.d
+    state: directory
+    mode: "0755"
+
+- name: Service override
+  ansible.builtin.template:
+    src: override.conf.j2
+    dest: /etc/systemd/system/tomcat9.service.d/override.conf
+    mode: "0644"
+  notify: Restart tomcat
+
+- name: Company landing page
+  ansible.builtin.copy:
+    src: index.html
+    dest: /var/lib/tomcat9/webapps/ROOT/index.html
+    owner: root
+    group: tomcat
+    mode: "0644"
+
+- name: Application server running
+  ansible.builtin.systemd:
+    name: tomcat9
+    state: started
+    enabled: true
+
+# --- File share ------------------------------------------------------------------------------
+- name: Shipping drop folder
+  ansible.builtin.file:
+    path: "{{ kestrel_export }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0777"
+
+- name: A few shipping manifests
+  ansible.builtin.copy:
+    dest: "{{ kestrel_export }}/{{ item }}"
+    content: |
+      manifest: {{ item }}
+      carrier: Kestrel Freight
+      status: delivered
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  loop: [KF-20931.txt, KF-20932.txt, KF-20944.txt]
+
+- name: Export the drop folder
+  ansible.builtin.lineinfile:
+    path: /etc/exports
+    regexp: '^{{ kestrel_export }}\s'
+    line: >-
+      {{ kestrel_export }}
+      {{ lab_networks.exam.base }}.0/{{ lab_networks.exam.prefix }}(rw,sync,no_subtree_check,no_root_squash)
+      {{ lab_vpn_network }}(rw,sync,no_subtree_check,no_root_squash)
+  notify: Reload exports
+
+- name: NFS server running
+  ansible.builtin.systemd:
+    name: nfs-server
+    state: started
+    enabled: true
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the application server
+  ansible.builtin.wait_for:
+    port: 8080
+    timeout: 300

@@ -1,0 +1,10 @@
+---
+- name: Store a milestone in the portal database
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - portal
+      - -e
+      - "REPLACE INTO settings (name, value) VALUES ('sync_token', '{{ lab_flags['quarry.m2'] | oscp_flag_text('milestone') }}');"
+  changed_when: true
+  no_log: true

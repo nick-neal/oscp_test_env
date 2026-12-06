@@ -1,0 +1,14 @@
+---
+# Full build. Safe to re-run: finished steps are skipped or re-applied.
+- name: Proxmox host and VMs
+  ansible.builtin.import_playbook: playbooks/00_hypervisor.yml
+- name: Linux boxes
+  ansible.builtin.import_playbook: playbooks/10_linux.yml
+- name: Windows boxes
+  ansible.builtin.import_playbook: playbooks/20_windows.yml
+- name: Pre-flag snapshot
+  ansible.builtin.import_playbook: playbooks/25_provisioned.yml
+- name: Flags
+  ansible.builtin.import_playbook: playbooks/30_flags.yml
+- name: Exam-ready snapshot and lockdown
+  ansible.builtin.import_playbook: playbooks/40_finalize.yml

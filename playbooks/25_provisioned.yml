@@ -1,0 +1,19 @@
+---
+# Snapshot every target after configuration and before any flag exists. Rerolls
+# start from here, so each attempt gets fresh flags on otherwise identical boxes.
+- name: Power off the targets
+  hosts: lab_targets
+  gather_facts: false
+  roles:
+    - guest_shutdown
+
+- name: Snapshot the configured targets
+  hosts: hypervisor
+  gather_facts: false
+  tasks:
+    - name: Take the 'provisioned' snapshot and boot again
+      ansible.builtin.include_role:
+        name: pve_vms
+        tasks_from: snapshot.yml
+      vars:
+        snapshot_name: "{{ lab_snapshot_provisioned }}"

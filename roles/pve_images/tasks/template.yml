@@ -1,0 +1,40 @@
+---
+# One cloud-image template. Var: tpl {vmid, name, url}
+- name: Download the cloud image
+  ansible.builtin.get_url:
+    url: "{{ tpl.url }}"
+    dest: "{{ pve_work_dir }}/images/{{ tpl.url | basename }}"
+    mode: "0644"
+    timeout: 600
+
+- name: Check for the template
+  ansible.builtin.command: qm status {{ tpl.vmid }}
+  register: pve_images_tpl
+  changed_when: false
+  failed_when: false
+
+- name: Build the template
+  when: pve_images_tpl.rc != 0
+  block:
+    - name: Create the template VM
+      ansible.builtin.command: >-
+        qm create {{ tpl.vmid }} --name {{ tpl.name }} --ostype l26
+        --memory 2048 --cores 2 --cpu {{ pve_cpu_type }} --scsihw virtio-scsi-single
+        --net0 virtio,bridge={{ lab_bridge }} --serial0 socket --agent 0
+        --tags oscp-lab
+      changed_when: true
+
+    - name: Import the cloud image as the boot disk
+      ansible.builtin.command: >-
+        qm set {{ tpl.vmid }}
+        --scsi0 {{ pve_storage }}:0,import-from={{ pve_work_dir }}/images/{{ tpl.url | basename }},discard=on
+      changed_when: true
+
+    - name: Add a cloud-init drive and boot order
+      ansible.builtin.command: >-
+        qm set {{ tpl.vmid }} --ide2 {{ pve_storage }}:cloudinit --boot order=scsi0
+      changed_when: true
+
+    - name: Convert to template
+      ansible.builtin.command: qm template {{ tpl.vmid }}
+      changed_when: true

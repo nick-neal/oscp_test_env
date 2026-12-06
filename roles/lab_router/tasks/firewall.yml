@@ -1,0 +1,20 @@
+---
+# Re-renders only the router firewall (make lockdown / make unlock, and the end of
+# every build). lab_internet_enabled decides whether the lab VLANs reach the internet.
+- name: Wait for the router
+  ansible.builtin.wait_for_connection:
+    timeout: 300
+
+- name: Facts the firewall role needs
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Controller address
+  ansible.builtin.import_tasks: controller.yml
+
+- name: Firewall
+  ansible.builtin.import_role:
+    name: nftables
+
+- name: Remember the internet mode
+  ansible.builtin.import_tasks: mode.yml

@@ -1,0 +1,22 @@
+---
+# make lockdown: no internet for the lab VLANs.
+# make unlock:   -e lab_internet_enabled=true turns it back on (needed for rebuilds).
+# Kali is not affected either way: the VPN only carries lab traffic.
+- name: Lab internet access
+  hosts: routers
+  gather_facts: false
+  vars:
+    lab_internet_enabled: false     # extra vars (-e) override this
+  tasks:
+    - name: Router firewall
+      ansible.builtin.include_role:
+        name: lab_router
+        tasks_from: firewall.yml
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          Lab internet access is now
+          {{ 'ON (build mode)' if lab_internet_enabled | bool else 'OFF' }}.
+          Kali keeps its own internet connection; the VPN only carries lab traffic.
+      tags: [announce]

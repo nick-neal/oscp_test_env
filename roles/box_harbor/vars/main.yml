@@ -1,0 +1,8 @@
+---
+# SPOILER: configuration of HARBOR.
+harbor_user: adrian
+harbor_user_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/harbor-adrian', length=20, chars=['ascii_letters', 'digits']) }}-Hr7
+harbor_service_dir: 'C:\Program Files\Harbor Tools\Sync Agent'
+harbor_service_exe: 'C:\Program Files\Harbor Tools\Sync Agent\harborsync.exe'
+harbor_bot_dir: 'C:\ProgramData\SaltmarshHR'

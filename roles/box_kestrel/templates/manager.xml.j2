@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Manager application. The address restriction was removed so the
+     build server can deploy remotely. -->
+<Context path="/manager"
+         docBase="/usr/share/tomcat9-admin/manager"
+         antiResourceLocking="false" privileged="true">
+  <Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
+</Context>

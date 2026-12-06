@@ -1,0 +1,48 @@
+---
+- name: Check whether the VM exists
+  ansible.builtin.command: qm status {{ hostvars[vm_host].vm.id }}
+  register: pve_vms_linux_status
+  changed_when: false
+  failed_when: false
+
+# Addresses come from the router's DHCP server, which holds a reservation for this
+# NIC's MAC address (the address in the host's inventory file).
+- name: Clone and configure the VM
+  when: pve_vms_linux_status.rc != 0
+  vars:
+    vmc: "{{ hostvars[vm_host].vm }}"
+  block:
+    - name: Clone the Linux template
+      ansible.builtin.command: >-
+        qm clone {{ linux_template_vmid }} {{ vmc.id }} --name {{ vm_host }}
+        --full 1 --storage {{ pve_storage }}
+      changed_when: true
+
+    - name: Set hardware, network and cloud-init
+      ansible.builtin.command: >-
+        qm set {{ vmc.id }} --memory {{ vmc.memory }} --cores {{ vmc.cores }} --cpu {{ pve_cpu_type }}
+        --ciuser rangeadmin --sshkeys {{ pve_work_dir }}/rangeadmin.pub --ciupgrade 0
+        --nameserver {{ lab_dns_upstream }} --searchdomain lab --tags oscp-lab --onboot 0
+        {% for nic in vmc.nics %}
+        --net{{ loop.index0 }} virtio={{ vmc.id | oscp_mac(loop.index0) }},bridge={{ lab_bridge }},tag={{ lab_networks[nic.net].vlan }}
+        --ipconfig{{ loop.index0 }} ip=dhcp
+        {% endfor %}
+      changed_when: true
+
+    - name: Grow the disk
+      ansible.builtin.command: qm resize {{ vmc.id }} scsi0 {{ vmc.disk }}G
+      changed_when: true
+
+    - name: Boot it
+      ansible.builtin.command: qm start {{ vmc.id }}
+      changed_when: true
+
+- name: Make sure the VM is running
+  ansible.builtin.shell: |
+    set -e
+    if [ "$(qm status {{ hostvars[vm_host].vm.id }} | awk '{print $2}')" != running ]; then
+      qm start {{ hostvars[vm_host].vm.id }}
+      echo started
+    fi
+  register: pve_vms_linux_start
+  changed_when: "'started' in pve_vms_linux_start.stdout"

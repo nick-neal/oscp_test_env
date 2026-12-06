@@ -1,0 +1,117 @@
+---
+# PEN-200-style skill areas the flag sheet reports on. This file lists the whole
+# syllabus, including topics this mock does NOT test (they show up on the flag
+# sheet as "not assessed"), so reading it tells you nothing about the boxes.
+syllabus:
+  areas:
+    - id: recon
+      name: Information Gathering & Enumeration
+      topics:
+        - {id: recon.web_content, name: "Web content discovery (directory/file brute forcing)"}
+        - {id: recon.vhost, name: "Virtual host / subdomain discovery"}
+        - {id: recon.smb, name: "SMB enumeration (null / guest sessions, shares)"}
+        - {id: recon.snmp, name: "SNMP enumeration"}
+        - {id: recon.smtp, name: "SMTP user enumeration"}
+        - {id: recon.dns, name: "DNS enumeration (zone transfers, records)"}
+        - {id: recon.passive, name: "Passive information gathering / OSINT"}
+        - {id: recon.vulnscan, name: "Vulnerability scanning (Nessus / NSE) and triage"}
+
+    - id: web
+      name: Web Application Attacks
+      topics:
+        - {id: web.sqli, name: "SQL injection: manual data extraction"}
+        - {id: web.sqli_rce, name: "SQL injection to code execution"}
+        - {id: web.lfi, name: "Directory traversal / local file inclusion"}
+        - {id: web.lfi_rce, name: "File inclusion to code execution"}
+        - {id: web.upload, name: "File upload filter bypass"}
+        - {id: web.cmdi, name: "OS command injection"}
+        - {id: web.xss, name: "Cross-site scripting"}
+        - {id: web.api, name: "API enumeration and abuse"}
+
+    - id: exploit
+      name: Public Exploits & Application Abuse
+      topics:
+        - {id: exploit.public, name: "Finding and using a public exploit for a known CVE"}
+        - {id: exploit.app_abuse, name: "Abusing admin features of an application for code execution"}
+        - {id: exploit.fixing, name: "Fixing / cross-compiling broken exploit code"}
+
+    - id: client
+      name: Client-Side Attacks
+      topics:
+        - {id: client.shortcut, name: "Weaponised Windows shortcuts / library files"}
+        - {id: client.office, name: "Office macros"}
+
+    - id: password
+      name: Password Attacks
+      topics:
+        - {id: pw.online, name: "Online brute forcing of network services"}
+        - {id: pw.crack_web, name: "Cracking web application password hashes"}
+        - {id: pw.crack_sshkey, name: "Cracking SSH private key passphrases"}
+        - {id: pw.crack_zip, name: "Cracking password-protected archives"}
+        - {id: pw.ntlmv2, name: "Capturing and cracking Net-NTLMv2"}
+        - {id: pw.relay, name: "NTLM relaying"}
+        - {id: pw.keepass, name: "Password manager databases (KeePass)"}
+
+    - id: winpe
+      name: Windows Privilege Escalation
+      topics:
+        - {id: winpe.service_binary, name: "Service binary hijacking"}
+        - {id: winpe.unquoted_path, name: "Unquoted service paths"}
+        - {id: winpe.seimpersonate, name: "SeImpersonatePrivilege (Potato family)"}
+        - {id: winpe.stored_creds, name: "Stored credentials (history, files, registry)"}
+        - {id: winpe.sebackup, name: "SeBackupPrivilege / dangerous group membership"}
+        - {id: winpe.dll_hijack, name: "DLL hijacking"}
+        - {id: winpe.sched_task, name: "Scheduled task abuse"}
+        - {id: winpe.always_elevated, name: "AlwaysInstallElevated"}
+        - {id: winpe.kernel, name: "Kernel / missing-patch exploits"}
+
+    - id: linpe
+      name: Linux Privilege Escalation
+      topics:
+        - {id: linpe.cron, name: "Cron jobs (found by process monitoring)"}
+        - {id: linpe.sudo, name: "Sudo misconfigurations (GTFOBins)"}
+        - {id: linpe.capabilities, name: "File capabilities"}
+        - {id: linpe.nfs, name: "NFS no_root_squash"}
+        - {id: linpe.cred_reuse, name: "Credentials in config files / password reuse"}
+        - {id: linpe.suid, name: "SUID binaries"}
+        - {id: linpe.kernel, name: "Kernel exploits"}
+        - {id: linpe.writable_files, name: "Writable sensitive files (/etc/passwd, scripts)"}
+        - {id: linpe.groups, name: "Dangerous groups (docker, lxd, disk)"}
+
+    - id: tunnel
+      name: Port Redirection, Tunneling & Pivoting
+      topics:
+        - {id: tunnel.pivot, name: "Pivoting into an internal network (ligolo-ng / chisel / SSH)"}
+        - {id: tunnel.ssh_forward, name: "SSH local / remote port forwarding to a single service"}
+        - {id: tunnel.restricted, name: "Tunneling through restrictive egress (DNS / HTTP)"}
+
+    - id: ad_enum
+      name: "Active Directory: Enumeration"
+      topics:
+        - {id: ad.enum, name: "Attack-path discovery (BloodHound / PowerView)"}
+
+    - id: ad_auth
+      name: "Active Directory: Authentication Attacks"
+      topics:
+        - {id: ad.asrep, name: "AS-REP roasting"}
+        - {id: ad.kerberoast, name: "Kerberoasting"}
+        - {id: ad.spray, name: "Password spraying"}
+        - {id: ad.cred_dump, name: "Credential dumping (LSASS / SAM / LSA secrets)"}
+        - {id: ad.silver, name: "Silver tickets"}
+
+    - id: ad_lateral
+      name: "Active Directory: Lateral Movement & Domain Compromise"
+      topics:
+        - {id: ad.mssql, name: "MSSQL abuse (xp_cmdshell)"}
+        - {id: ad.acl_abuse, name: "ACL abuse (GenericAll / GenericWrite / ForceChangePassword)"}
+        - {id: ad.dcsync, name: "DCSync"}
+        - {id: ad.pth, name: "Pass-the-hash lateral movement"}
+        - {id: ad.ptt, name: "Overpass-the-hash / pass-the-ticket"}
+        - {id: ad.dcom_wmi, name: "WMI / DCOM lateral movement"}
+        - {id: ad.persistence, name: "Domain persistence (golden ticket, shadow copies)"}
+
+    - id: other
+      name: Tooling & Evasion
+      topics:
+        - {id: other.av_evasion, name: "Antivirus evasion"}
+        - {id: other.metasploit, name: "Metasploit framework"}

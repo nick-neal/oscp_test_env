@@ -1,0 +1,16 @@
+---
+# Compile a C# file that is already on the target, using the in-box csc.exe.
+# Vars: cs_remote (source path on the target), cs_out (full path of the .exe),
+#       cs_refs (optional list of assembly references)
+- name: Compile with csc.exe
+  ansible.windows.win_command: >-
+    C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe
+    {% for r in cs_refs | default([]) %}/reference:{{ r }} {% endfor %}
+    /out:"{{ cs_out }}" "{{ cs_remote }}"
+  args:
+    creates: "{{ cs_out }}"
+
+- name: Remove the source
+  ansible.windows.win_file:
+    path: "{{ cs_remote }}"
+    state: absent

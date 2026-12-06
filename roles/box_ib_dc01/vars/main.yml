@@ -1,0 +1,90 @@
+---
+# SPOILER: domain objects for the AD set.
+dc01_random_password: >-
+  {{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}-x9Z
+
+dc01_onboarding_password: "IronBridge!2026"
+
+dc01_ous: [Staff, IT, ServiceAccounts]
+
+dc01_groups:
+  - {name: IT Support, ou: IT, description: Helpdesk and desktop support}
+  - {name: MS01 Remote Access, ou: IT, description: May sign in to IB-MS01 remotely}
+
+dc01_users:
+  - sam: j.hale
+    given: Jordan
+    surname: Hale
+    ou: Staff
+    password: "{{ ad_assumed_breach_password }}"
+    description: Operations analyst
+    groups: [MS01 Remote Access]
+  - sam: t.mercer
+    given: Tara
+    surname: Mercer
+    ou: Staff
+    password: liverpool
+    asrep: true
+    description: Accounts payable
+  - sam: p.nguyen
+    given: Phuong
+    surname: Nguyen
+    ou: Staff
+    password: "{{ dc01_onboarding_password }}"
+    description: Logistics coordinator
+  - sam: r.vance
+    given: Riley
+    surname: Vance
+    ou: IT
+    password: basketball
+    description: IT support engineer
+    groups: [IT Support]
+  - sam: svc_sql
+    given: SQL
+    surname: Service
+    ou: ServiceAccounts
+    password: tinkerbell
+    description: SQL Server service identity
+    spn:
+      - "MSSQLSvc/ib-ms02.{{ ad_domain }}:1433"
+      - "MSSQLSvc/ib-ms02.{{ ad_domain }}"
+  - sam: svc_deploy
+    given: Deploy
+    surname: Service
+    ou: ServiceAccounts
+    password: "{{ dc01_random_password }}"
+    description: Release automation
+
+# Filler staff so enumeration output looks like a real (small) company.
+dc01_decoys:
+  - {sam: a.okafor, given: Ada, surname: Okafor, ou: Staff, description: Logistics planner, password: "{{ dc01_random_password }}"}
+  - {sam: b.lindqvist, given: Bjorn, surname: Lindqvist, ou: Staff, description: Warehouse lead, password: "{{ dc01_random_password }}"}
+  - {sam: c.romero, given: Carla, surname: Romero, ou: Staff, description: Customer success, password: "{{ dc01_random_password }}"}
+  - {sam: d.osei, given: Daniel, surname: Osei, ou: Staff, description: Payroll, password: "{{ dc01_random_password }}"}
+  - {sam: e.kowalski, given: Ewa, surname: Kowalski, ou: Staff, description: Procurement, password: "{{ dc01_random_password }}"}
+  - {sam: f.haddad, given: Farid, surname: Haddad, ou: IT, description: Network engineer, password: "{{ dc01_random_password }}"}
+  - {sam: g.mbeki, given: Grace, surname: Mbeki, ou: Staff, description: Fleet manager, password: "{{ dc01_random_password }}"}
+  - {sam: h.tanaka, given: Hiro, surname: Tanaka, ou: Staff, description: Dispatcher, password: "{{ dc01_random_password }}"}
+  - {sam: i.byrne, given: Isla, surname: Byrne, ou: Staff, description: HR generalist, password: "{{ dc01_random_password }}"}
+  - {sam: k.novak, given: Karel, surname: Novak, ou: IT, description: Systems administrator, password: "{{ dc01_random_password }}"}
+  - {sam: l.adeyemi, given: Lola, surname: Adeyemi, ou: Staff, description: Sales, password: "{{ dc01_random_password }}"}
+  - {sam: m.fischer, given: Mara, surname: Fischer, ou: Staff, description: Legal counsel, password: "{{ dc01_random_password }}"}
+
+dc01_home_notes:
+  - {user: j.hale, file: todo.txt, text: "- finish Q3 route report\r\n- ask IT why the scanner keeps dropping off the network"}
+  - {user: k.novak, file: notes.txt, text: "Backups move to the new appliance next month."}
+  - {user: b.lindqvist, file: shifts.txt, text: "Night shift rota is on the noticeboard."}
+
+dc01_spec:
+  ous: "{{ dc01_ous }}"
+  groups: "{{ dc01_groups }}"
+  users: "{{ dc01_users + dc01_decoys }}"
+  home:
+    share: Home
+    path: 'C:\Shares\Home'
+    users: "{{ (dc01_users + dc01_decoys) | map(attribute='sam') | list }}"
+    notes: "{{ dc01_home_notes }}"
+  generic_all:
+    trustee: r.vance
+    target: svc_deploy
+  dcsync: svc_deploy

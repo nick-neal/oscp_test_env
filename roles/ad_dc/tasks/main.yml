@@ -1,0 +1,53 @@
+---
+- name: Install AD DS
+  ansible.windows.win_feature:
+    name: AD-Domain-Services
+    include_management_tools: true
+    state: present
+
+- name: Create the forest
+  microsoft.ad.domain:
+    dns_domain_name: "{{ ad_domain }}"
+    domain_netbios_name: "{{ ad_netbios }}"
+    safe_mode_password: "{{ ad_dsrm_password }}"
+    reboot: true
+    reboot_timeout: 1800
+
+- name: Wait for Active Directory Web Services
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      Import-Module ActiveDirectory
+      Get-ADDomain | Out-Null
+      $Ansible.Changed = $false
+  register: ad_dc_ready
+  until: ad_dc_ready is succeeded
+  retries: 40
+  delay: 15
+
+- name: Forward external DNS (needed by members while the lab is being built)
+  ansible.windows.win_powershell:
+    parameters:
+      Forwarder: "{{ lab_dns_upstream }}"
+    script: |
+      param([string]$Forwarder)
+      $ErrorActionPreference = 'Stop'
+      $current = @((Get-DnsServerForwarder).IPAddress | ForEach-Object { $_.IPAddressToString })
+      if ($current -notcontains $Forwarder) {
+        Set-DnsServerForwarder -IPAddress $Forwarder
+        $Ansible.Changed = $true
+      } else {
+        $Ansible.Changed = $false
+      }
+
+- name: Lab password policy (no lockout, no complexity)
+  ansible.windows.win_powershell:
+    parameters:
+      Domain: "{{ ad_domain }}"
+    script: |
+      param([string]$Domain)
+      $ErrorActionPreference = 'Stop'
+      Set-ADDefaultDomainPasswordPolicy -Identity $Domain -ComplexityEnabled $false `
+        -MinPasswordLength 7 -LockoutThreshold 0 -PasswordHistoryCount 0 `
+        -MinPasswordAge ([TimeSpan]::Zero)
+      $Ansible.Changed = $false

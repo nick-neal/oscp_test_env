@@ -1,0 +1,29 @@
+---
+- name: Delete the lab VMs
+  hosts: hypervisor
+  gather_facts: false
+  vars_prompt:
+    - name: lab_destroy_confirm
+      prompt: "Type DESTROY to delete every lab VM, the router included (downloads, templates and the lab bridge stay)"
+      private: false
+  tasks:
+    - name: Confirmation
+      ansible.builtin.assert:
+        that: lab_destroy_confirm == 'DESTROY'
+        fail_msg: Nothing was deleted.
+
+    - name: Stop and delete each VM
+      ansible.builtin.shell: |
+        id={{ hostvars[item].vm.id }}
+        qm status $id >/dev/null 2>&1 || exit 0
+        qm stop $id --skiplock 1 >/dev/null 2>&1 || true
+        qm destroy $id --purge 1 --destroy-unreferenced-disks 1
+        echo destroyed
+      loop: "{{ lab_all_vm_hosts }}"
+      register: lab_destroyed
+      changed_when: "'destroyed' in lab_destroyed.stdout"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "Lab VMs deleted. 'make build' recreates them (with a new VPN profile); .secrets/ still holds the old passwords."
+      tags: [announce]

@@ -1,0 +1,66 @@
+# Managed by Ansible (oscp-lab). Runs once at first logon, from the answer-file CD.
+# Sets static addressing, removes setup leftovers and finally opens WinRM so
+# Ansible can take over. WinRM is enabled LAST: the host ejects this CD as soon
+# as port 5985 answers.
+$ErrorActionPreference = 'Continue'
+Start-Transcript -Path 'C:\Windows\Temp\lab-bootstrap.log' -Force | Out-Null
+
+$nics = @(
+{% for nic in hostvars[vm_host].vm.nics %}
+  @{
+    Mac    = '{{ (hostvars[vm_host].vm.id | oscp_mac(loop.index0)) | upper | replace(":", "-") }}'
+    Ip     = '{{ nic.ip }}'
+    Prefix = {{ lab_networks[nic.net].prefix }}
+    Gw     = '{{ (lab_networks[nic.net].base ~ ".1") if (nic.gateway | default(false)) else "" }}'
+    Dns    = @({% for d in nic.dns | default([lab_dns_upstream]) %}'{{ d }}'{{ ", " if not loop.last else "" }}{% endfor %})
+  }{{ "," if not loop.last else "" }}
+{% endfor %}
+)
+
+foreach ($n in $nics) {
+  $adapter = $null
+  for ($i = 0; $i -lt 60 -and -not $adapter; $i++) {
+    $adapter = Get-NetAdapter | Where-Object { $_.MacAddress -eq $n.Mac }
+    if (-not $adapter) { Start-Sleep -Seconds 5 }
+  }
+  if (-not $adapter) { Write-Output "No adapter with MAC $($n.Mac)"; continue }
+  $idx = $adapter.ifIndex
+  Set-NetIPInterface -InterfaceIndex $idx -Dhcp Disabled -ErrorAction SilentlyContinue
+  Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+  Get-NetRoute -InterfaceIndex $idx -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+    Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+  if ($n.Gw) {
+    New-NetIPAddress -InterfaceIndex $idx -IPAddress $n.Ip -PrefixLength $n.Prefix -DefaultGateway $n.Gw | Out-Null
+  } else {
+    New-NetIPAddress -InterfaceIndex $idx -IPAddress $n.Ip -PrefixLength $n.Prefix | Out-Null
+  }
+  Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $n.Dns
+  Disable-NetAdapterBinding -Name $adapter.Name -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue
+}
+
+Start-Sleep -Seconds 10
+Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } |
+  Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
+
+# Clock: the VM's RTC is UTC.
+reg.exe add 'HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation' /v RealTimeIsUniversal /t REG_DWORD /d 1 /f | Out-Null
+# No automatic updates: they would reboot boxes mid-build and change behaviour.
+reg.exe add 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' /v NoAutoUpdate /t REG_DWORD /d 1 /f | Out-Null
+
+# Remove auto-logon and answer-file leftovers (they contain the admin password).
+$wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+Set-ItemProperty -Path $wl -Name AutoAdminLogon -Value '0' -ErrorAction SilentlyContinue
+foreach ($v in 'DefaultPassword', 'AutoLogonCount') {
+  Remove-ItemProperty -Path $wl -Name $v -ErrorAction SilentlyContinue
+}
+foreach ($f in 'C:\Windows\Panther\unattend.xml', 'C:\Windows\Panther\Unattend\unattend.xml',
+               'C:\Windows\Panther\Unattend\autounattend.xml', 'C:\Windows\System32\Sysprep\unattend.xml') {
+  Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+}
+
+# Hand over to Ansible.
+Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+New-NetFirewallRule -Name 'Svc-TCP-5985' -DisplayName 'Svc TCP 5985' -Direction Inbound -Protocol TCP `
+  -LocalPort 5985 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
+Stop-Transcript | Out-Null

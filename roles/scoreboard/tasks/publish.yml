@@ -1,0 +1,62 @@
+---
+# Hands a new attempt to the scoreboard. Expects lab_flags and lab_catalog from
+# playbooks/30_flags.yml. The current attempt (if any) moves to the history.
+- name: Load the syllabus
+  ansible.builtin.include_vars:
+    file: "{{ inventory_dir }}/../scoring/syllabus.yml"
+
+- name: Box list for the scoreboard
+  ansible.builtin.set_fact:
+    sb_boxes: >-
+      {{ sb_boxes | default([]) + [{
+           'name': item,
+           'set': hostvars[item].lab_set,
+           'group': hostvars[item].lab_group,
+           'os': hostvars[item].lab_os_label,
+           'order': hostvars[item].lab_order | int,
+           'ips': hostvars[item].vm.nics | map(attribute='ip') | list }] }}
+  loop: "{{ lab_target_hosts }}"
+
+- name: Attempt file
+  ansible.builtin.copy:
+    dest: /var/lib/scoreboard/incoming/attempt.json
+    content: "{{ sb_attempt | to_nice_json }}\n"
+    owner: scoreboard
+    group: scoreboard
+    mode: "0600"
+  vars:
+    sb_dc: "{{ groups['ad_dc'][0] }}"
+    sb_attempt:
+      id: "{{ lookup('ansible.builtin.password', '/dev/null', length=12, chars=['ascii_lowercase', 'digits']) }}"
+      created: "{{ now(utc=true).strftime('%Y-%m-%d %H:%M UTC') }}"
+      duration_minutes: "{{ exam_duration_minutes | int }}"
+      pass_mark: "{{ exam_pass_mark | int }}"
+      boxes: "{{ sb_boxes }}"
+      ad_start:
+        domain: "{{ hostvars[sb_dc].ad_domain }}"
+        user: "{{ hostvars[sb_dc].ad_assumed_breach_user }}"
+        password: "{{ hostvars[sb_dc].ad_assumed_breach_password }}"
+      records: "{{ lab_catalog | oscp_scoreboard_records(lab_flags) }}"
+      assessed: "{{ lab_catalog | oscp_assessed }}"
+      syllabus: "{{ syllabus }}"
+  no_log: true
+
+- name: Load the new attempt
+  ansible.builtin.systemd:
+    name: scoreboard
+    state: restarted
+
+- name: Wait until the scoreboard has picked it up
+  ansible.builtin.uri:
+    url: http://127.0.0.1/healthz
+    return_content: true
+  register: sb_health
+  until: sb_health.status == 200 and (sb_health.json.attempt | default(none)) is not none
+  retries: 20
+  delay: 3
+
+- name: Nothing left in the drop folder
+  ansible.builtin.stat:
+    path: /var/lib/scoreboard/incoming/attempt.json
+  register: sb_left
+  failed_when: sb_left.stat.exists

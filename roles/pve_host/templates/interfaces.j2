@@ -1,0 +1,12 @@
+# Managed by Ansible (oscp-lab). VLAN-aware lab bridge: no physical port and no address
+# on this host. Lab VMs get a tagged port; the lab router VM gets a trunk with both VLANs.
+# IPv6 is disabled on it so the host is not reachable over link-local addresses.
+
+auto {{ lab_bridge }}
+iface {{ lab_bridge }} inet manual
+    bridge-ports none
+    bridge-stp off
+    bridge-fd 0
+    bridge-vlan-aware yes
+    bridge-vids {{ lab_networks.values() | map(attribute='vlan') | join(' ') }}
+    post-up sysctl -q -w net.ipv6.conf.{{ lab_bridge }}.disable_ipv6=1

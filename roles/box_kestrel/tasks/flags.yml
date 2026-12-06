@@ -1,0 +1,48 @@
+---
+- name: Staging folder for the archive
+  ansible.builtin.tempfile:
+    state: directory
+  register: kestrel_stage
+
+- name: Archive contents (one carries a milestone flag)
+  ansible.builtin.copy:
+    dest: "{{ kestrel_stage.path }}/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop:
+    - name: milestone.txt
+      content: "{{ lab_flags['kestrel.m2'] | oscp_flag_text('milestone') }}\n"
+    - name: deploy-notes.txt
+      content: |
+        Tracking app - deployment notes
+        -------------------------------
+        Build: tracking-2.4.war
+        App server account for deployments:
+          user: {{ kestrel_tomcat_user }}
+          pass: {{ kestrel_tomcat_password }}
+        Undeploy the previous version before uploading the new one.
+  no_log: true
+
+- name: Remove the previous archive
+  ansible.builtin.file:
+    path: "{{ kestrel_zip_path }}"
+    state: absent
+
+- name: Build the password-protected archive
+  ansible.builtin.command:
+    argv: [zip, -q, -j, -P, "{{ kestrel_zip_password }}", "{{ kestrel_zip_path }}",
+           "{{ kestrel_stage.path }}/deploy-notes.txt", "{{ kestrel_stage.path }}/milestone.txt"]
+  changed_when: true
+  no_log: true
+
+- name: Archive belongs to the FTP user
+  ansible.builtin.file:
+    path: "{{ kestrel_zip_path }}"
+    owner: "{{ kestrel_ftp_user }}"
+    group: "{{ kestrel_ftp_user }}"
+    mode: "0644"
+
+- name: Clean up the staging folder
+  ansible.builtin.file:
+    path: "{{ kestrel_stage.path }}"
+    state: absent

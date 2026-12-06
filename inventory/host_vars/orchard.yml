@@ -1,0 +1,15 @@
+---
+lab_set: extended
+lab_group: extended
+lab_os_label: Linux
+lab_order: 7
+vm:
+  id: 1551
+  memory: 2048
+  cores: 2
+  disk: 20
+  nics:
+    - net: exam
+      ip: "{{ lab_networks.exam.base }}.51"
+      gateway: true
+ansible_host: "{{ vm.nics[0].ip }}"

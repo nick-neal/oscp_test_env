@@ -1,0 +1,86 @@
+---
+# =============================================================================
+#  Lab-wide settings. Spoiler-free: edit these to fit your Proxmox host.
+# =============================================================================
+
+# --- Proxmox -------------------------------------------------------------------
+pve_storage: local-lvm                  # VM disks. Must support snapshots (lvmthin, zfs, dir+qcow2, ceph).
+pve_iso_storage: local                  # storage id that holds ISO images
+pve_iso_dir: /var/lib/vz/template/iso   # filesystem path of that ISO storage
+pve_work_dir: /var/lib/vz/oscp-lab      # scratch space: cloud image, answer files
+pve_cpu_type: host                      # use x86-64-v2-AES if live-migrating or on mixed hardware
+
+# --- Your LAN -------------------------------------------------------------------------
+# The lab router VM gets an address on your LAN (on lan_bridge). OpenVPN listens there,
+# and this Proxmox host reaches the lab through it.
+lan_bridge: vmbr0
+lan_network: 192.168.0.0/24
+lan_gateway: 192.168.0.1                # your LAN's default gateway: CHECK THIS
+router_lan_ip: 192.168.0.220            # must be free and outside your LAN's DHCP range
+
+# --- Lab networks ----------------------------------------------------------------------
+# Two VLANs on one VLAN-aware bridge that has no physical port and no address on this
+# host. The router VM is .1 on both, hands out addresses (Kea, one reservation per box)
+# and filters everything that crosses it (nftables):
+#   * exam:      reachable from Kali over the VPN; its boxes can connect back to Kali
+#   * internal:  no route from Kali or the exam VLAN (pivoting is required)
+#   * neither VLAN can reach your LAN; internet only while lab_internet_enabled is on
+lab_bridge: vmbr50
+lab_networks:
+  exam:
+    vlan: 150
+    base: "192.168.150"
+    prefix: 24
+    dhcp_pool: [200, 249]               # spare dynamic range; every box has a reservation
+  internal:
+    vlan: 151
+    base: "172.16.150"
+    prefix: 24
+
+lab_dns_upstream: 1.1.1.1
+lab_internet_enabled: true          # NAT for the lab while building; turned off by lockdown
+lab_lockdown_after_build: true
+
+# --- VPN (how Kali reaches the lab) ----------------------------------------------------
+# One OpenVPN profile per client is written to vpn/<name>.ovpn on this host. Only the
+# exam network is routed over the tunnel; Kali keeps its own internet connection.
+lab_vpn_network: 192.168.45.0/24
+lab_vpn_port: 1194
+lab_vpn_clients:
+  - name: kali
+    ip: 192.168.45.10               # fixed tunnel address, handy as LHOST
+
+# --- Images ------------------------------------------------------------------------------
+linux_template_vmid: 9150           # Ubuntu 22.04: scoreboard and Linux boxes
+linux_cloud_image_url: https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+router_template_vmid: 9151          # Ubuntu 24.04: the lab router
+router_cloud_image_url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+
+# Windows Server 2022 180-day evaluation. Downloaded automatically if the file is
+# missing from the ISO storage; drop your own copy there to skip the download.
+win_iso_file: SERVER_EVAL_x64FRE_en-us.iso
+win_iso_url: "https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US"
+win_image_index: 2                  # 2 = Standard Evaluation (Desktop Experience)
+
+# --- Exam rules ----------------------------------------------------------------------
+exam_duration_minutes: 1425         # 23h45m, like the real exam
+exam_pass_mark: 70
+
+# --- Internals (no need to change) ---------------------------------------------------
+lab_secrets_dir: "{{ inventory_dir }}/../.secrets"
+lab_ssh_key: "{{ lab_secrets_dir }}/rangeadmin_ed25519"
+lab_snapshot_provisioned: provisioned
+lab_snapshot_ready: exam-ready
+box_role: "box_{{ inventory_hostname | replace('-', '_') }}"
+# Boot/revert order matters: the domain controller comes first.
+lab_target_hosts: "{{ groups['ad_dc'] + groups['ad_members'] + groups['win_standalone'] + groups['targets_linux'] }}"
+# The router comes first: everything else needs it for DHCP and routing.
+lab_all_vm_hosts: "{{ groups['routers'] + groups['infra_linux'] + lab_target_hosts }}"
+scoreboard_url: "http://{{ hostvars['scoreboard']['vm']['nics'][0]['ip'] }}"
+lab_cloud_templates:
+  - {vmid: "{{ linux_template_vmid }}", name: oscp-tpl-ubuntu2204, url: "{{ linux_cloud_image_url }}"}
+  - {vmid: "{{ router_template_vmid }}", name: oscp-tpl-ubuntu2404, url: "{{ router_cloud_image_url }}"}
+lab_vpn_profile_dir: "{{ inventory_dir }}/../vpn"
+# This Proxmox host's LAN address: the only LAN address the router lets into the lab.
+# Read from the host's facts; set a fixed address here to override.
+lab_controller_ip: "{{ hostvars[groups['hypervisor'][0]]['ansible_facts'][lan_bridge | replace('-', '_') | replace('.', '_')]['ipv4']['address'] }}"

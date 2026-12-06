@@ -1,0 +1,10 @@
+---
+- name: Restart apache
+  ansible.builtin.systemd:
+    name: apache2
+    state: restarted
+
+- name: Restart mariadb
+  ansible.builtin.systemd:
+    name: mariadb
+    state: restarted

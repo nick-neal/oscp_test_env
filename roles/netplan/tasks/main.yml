@@ -1,0 +1,68 @@
+---
+- name: Check this is a supported distro
+  ansible.builtin.assert:
+    that: ansible_facts.os_family in ['Debian']
+    fail_msg: "this netplan role only supports Debian/Ubuntu hosts, not {{ ansible_facts.os_family }}"
+    quiet: true
+
+- name: Check the apply method
+  ansible.builtin.assert:
+    that: netplan_apply_method in ['apply', 'reboot']
+    fail_msg: "netplan_apply_method must be apply or reboot"
+    quiet: true
+
+- name: Keep cloud-init out of the network configuration
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+    content: "network: {config: disabled}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  when: netplan_disable_cloud_init | bool
+
+# Render into a scratch root and let netplan validate it there first: a bad
+# config never reaches /etc/netplan.
+- name: Create the candidate directory
+  ansible.builtin.file:
+    path: /run/netplan-candidate/etc/netplan
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Render the candidate netplan config
+  ansible.builtin.template:
+    src: 99-custom.yaml.j2
+    dest: /run/netplan-candidate/etc/netplan/{{ netplan_config_file | basename }}
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Verify the candidate netplan config
+  ansible.builtin.command: netplan generate --root-dir /run/netplan-candidate
+  changed_when: false
+
+- name: Install the netplan config
+  ansible.builtin.copy:
+    src: /run/netplan-candidate/etc/netplan/{{ netplan_config_file | basename }}
+    dest: "{{ netplan_config_file }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  register: netplan__config
+
+- name: Apply the netplan config
+  ansible.builtin.command: netplan apply
+  when:
+    - netplan__config is changed
+    - netplan_apply_method == 'apply'
+  changed_when: true
+
+- name: Reboot into the new netplan config
+  ansible.builtin.reboot:
+    reboot_timeout: 600
+    msg: "netplan configuration changed"
+  when:
+    - netplan__config is changed
+    - netplan_apply_method == 'reboot'

@@ -1,0 +1,138 @@
+---
+# The lab router (Ubuntu 24.04). Spoiler-free: plumbing only.
+#   eth0       your LAN, {{ router_lan_ip }}; OpenVPN listens here; NAT out while building
+#   ens19      trunk on the lab bridge, carrying the two lab VLANs (no address itself)
+#   ens19.150  exam VLAN      .1, DHCP
+#   ens19.151  internal VLAN  .1, DHCP
+#   tun0       VPN            Kali
+# The interface names are what Proxmox + cloud-init give a cloned Ubuntu cloud image;
+# netplan pins them to the MAC addresses anyway.
+vm:
+  id: 1500
+  memory: 1024
+  cores: 2
+  disk: 10
+ansible_host: "{{ router_lan_ip }}"
+
+router_lan_if: eth0
+router_trunk_if: ens19
+router_vpn_if: tun0
+router_exam_if: "{{ router_trunk_if }}.{{ lab_networks.exam.vlan }}"
+router_internal_if: "{{ router_trunk_if }}.{{ lab_networks.internal.vlan }}"
+router_exam_net: "{{ lab_networks.exam.base }}.0/{{ lab_networks.exam.prefix }}"
+router_internal_net: "{{ lab_networks.internal.base }}.0/{{ lab_networks.internal.prefix }}"
+router_dns: ["{{ lab_dns_upstream }}"]
+
+# =====================================================================
+# NETPLAN
+# =====================================================================
+netplan_disable_cloud_init: true
+netplan_apply_method: reboot        # first run renames nothing, but a reboot proves it boots
+# (YAML keys are not templated, so these two are built as one expression each.)
+netplan_interfaces: >-
+  {{ {router_lan_if: {'match': {'macaddress': vm.id | oscp_mac(0)},
+                      'set-name': router_lan_if,
+                      'dhcp4': false,
+                      'addresses': [router_lan_ip ~ '/' ~ lan_network.split('/')[1]],
+                      'routes': [{'to': 'default', 'via': lan_gateway}],
+                      'nameservers': {'addresses': router_dns}},
+      router_trunk_if: {'match': {'macaddress': vm.id | oscp_mac(1)},
+                        'set-name': router_trunk_if,
+                        'dhcp4': false,
+                        'link-local': []}} }}
+netplan_vlans: >-
+  {{ {router_exam_if: {'id': lab_networks.exam.vlan | int,
+                       'link': router_trunk_if,
+                       'addresses': [lab_networks.exam.base ~ '.1/' ~ lab_networks.exam.prefix],
+                       'link-local': []},
+      router_internal_if: {'id': lab_networks.internal.vlan | int,
+                           'link': router_trunk_if,
+                           'addresses': [lab_networks.internal.base ~ '.1/' ~ lab_networks.internal.prefix],
+                           'link-local': []}} }}
+
+# =====================================================================
+# KEA: one reservation per lab NIC (same MAC Proxmox gives it)
+# =====================================================================
+kea_dhcp4_interfaces: ["{{ router_exam_if }}", "{{ router_internal_if }}"]
+kea_dhcp4_option_data:
+  - {name: domain-name, data: lab}
+kea_dhcp4_subnets: >-
+  {{ lab_networks | oscp_kea_subnets(hostvars, groups['infra_linux'] + lab_target_hosts,
+                                     router_trunk_if, router_subnet_dns) }}
+router_subnet_dns:
+  exam: ["{{ lab_dns_upstream }}"]
+  internal: ["{{ hostvars[groups['ad_dc'][0]].ad_dc_ip }}"]
+
+# =====================================================================
+# NFTABLES
+# =====================================================================
+nftables_ip_forward: true
+nftables_masquerade_zone: lan
+
+nftables_defines:
+  CONTROLLER: "{{ lab_controller_ip }}"
+  VPN_PORT: "{{ lab_vpn_port }}"
+  DNS_UPSTREAM: "{{ lab_dns_upstream }}"
+  PRIVATE_NETS: "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 }"
+
+nftables_zones:
+  - name: lan
+    interface: "{{ router_lan_if }}"
+    networks: ["{{ lan_network }}"]
+    inside: false
+    # Build mode only: the lab VLANs reach the internet, never a private address.
+    to_rules: "{{ router_internet_rules if lab_internet_enabled | bool else [] }}"
+    to_policy: locked
+
+  - name: exam
+    interface: "{{ router_exam_if }}"
+    networks: ["{{ router_exam_net }}"]
+    inside: true
+    to_rules:
+      - iifname $LAN_IF ip saddr $CONTROLLER accept     # Ansible on the Proxmox host
+      - iifname $VPN_IF accept                          # Kali
+    to_policy: locked
+
+  - name: internal
+    interface: "{{ router_internal_if }}"
+    networks: ["{{ router_internal_net }}"]
+    inside: true
+    to_rules:
+      - iifname $LAN_IF ip saddr $CONTROLLER accept     # Ansible only: Kali has to pivot
+    to_policy: locked
+
+  - name: vpn
+    interface: "{{ router_vpn_if }}"
+    networks: ["{{ lab_vpn_network }}"]
+    inside: true
+    to_rules:
+      - iifname $EXAM_IF accept                         # exam boxes may connect back to Kali
+    to_policy: locked
+
+router_internet_rules:
+  - iifname { $EXAM_IF, $INTERNAL_IF } ip daddr $DNS_UPSTREAM meta l4proto { tcp, udp } th dport 53 accept
+  - ip daddr $PRIVATE_NETS drop
+  - iifname { $EXAM_IF, $INTERNAL_IF } accept
+
+nftables_input_rules:
+  - meta l4proto { icmp, ipv6-icmp } accept
+  # DHCP (Kea) on the lab VLANs; nothing else from the lab or the VPN reaches the router
+  - iifname { $EXAM_IF, $INTERNAL_IF } udp dport 67 accept
+  # OpenVPN, and SSH for management, from your LAN only
+  - iifname $LAN_IF udp dport $VPN_PORT accept
+  - iifname $LAN_IF ip saddr $LAN_NET tcp dport 22 accept
+
+# =====================================================================
+# OPENVPN
+# =====================================================================
+openvpn_server_remote: "{{ router_lan_ip }}"
+openvpn_server_port: "{{ lab_vpn_port }}"
+openvpn_server_proto: udp
+openvpn_server_dev: "{{ router_vpn_if }}"
+openvpn_server_network: "{{ lab_vpn_network }}"
+openvpn_server_push_routes: ["{{ router_exam_net }}"]   # split tunnel: the exam network only
+openvpn_server_dns: []
+openvpn_server_ca_nopass: true
+openvpn_server_ca_name: OSCP mock lab VPN CA
+openvpn_server_clients: "{{ lab_vpn_clients }}"
+openvpn_server_fetch_dir: "{{ lab_vpn_profile_dir }}"

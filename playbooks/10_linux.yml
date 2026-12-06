@@ -1,0 +1,20 @@
+---
+- name: Linux baseline
+  hosts: linux
+  gather_facts: false
+  roles:
+    - linux_base
+
+- name: Scoreboard
+  hosts: infra_linux
+  gather_facts: false
+  roles:
+    - scoreboard
+
+- name: Linux targets
+  hosts: targets_linux
+  gather_facts: false
+  tasks:
+    - name: Configure the box
+      ansible.builtin.include_role:
+        name: "{{ box_role }}"

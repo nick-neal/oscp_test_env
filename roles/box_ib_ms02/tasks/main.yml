@@ -1,0 +1,126 @@
+---
+# SPOILER: configuration of IB-MS02.
+
+# --- SQL Server Express ----------------------------------------------------------------
+- name: Check for the SQL Server instance
+  ansible.windows.win_service_info:
+    name: MSSQL$SQLEXPRESS
+  register: ms02_sqlsvc
+
+- name: Install SQL Server Express
+  when: not ms02_sqlsvc.exists
+  block:
+    - name: Media folder
+      ansible.windows.win_file:
+        path: "{{ ms02_sql_media }}"
+        state: directory
+
+    - name: Download SQL Server Express
+      ansible.windows.win_get_url:
+        url: "{{ ms02_sql_url }}"
+        dest: "{{ ms02_sql_media }}\\SQLEXPR_x64_ENU.exe"
+        timeout: 1800
+
+    - name: Extract the installer
+      ansible.windows.win_command: >-
+        "{{ ms02_sql_media }}\SQLEXPR_x64_ENU.exe" /qs /x:"{{ ms02_sql_media }}\setup"
+      args:
+        creates: "{{ ms02_sql_media }}\\setup\\setup.exe"
+
+    - name: Run setup (as SYSTEM; SQL setup misbehaves in a plain WinRM session)
+      ansible.windows.win_command: >-
+        "{{ ms02_sql_media }}\setup\setup.exe" /Q /ACTION=Install /IACCEPTSQLSERVERLICENSETERMS
+        /FEATURES=SQLENGINE /INSTANCENAME=SQLEXPRESS
+        /SQLSVCACCOUNT="NT Service\MSSQL$SQLEXPRESS"
+        /SQLSYSADMINACCOUNTS="BUILTIN\Administrators"
+        /SECURITYMODE=SQL /SAPWD="{{ ms02_sa_password }}"
+        /TCPENABLED=1 /UPDATEENABLED=FALSE
+      become: true
+      become_method: runas
+      become_user: SYSTEM
+      register: ms02_setup
+      failed_when: ms02_setup.rc not in [0, 3010]
+      no_log: true
+
+    - name: Remove installer media
+      ansible.windows.win_file:
+        path: "{{ ms02_sql_media }}"
+        state: absent
+
+- name: Listen on TCP 1433
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $inst = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL').SQLEXPRESS
+      $tcp = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$inst\MSSQLServer\SuperSocketNetLib\Tcp"
+      $all = Get-ItemProperty "$tcp\IPAll"
+      $Ansible.Changed = $false
+      if ((Get-ItemProperty $tcp).Enabled -ne 1 -or $all.TcpPort -ne '1433' -or $all.TcpDynamicPorts -ne '') {
+        Set-ItemProperty $tcp -Name Enabled -Value 1
+        Set-ItemProperty "$tcp\IPAll" -Name TcpDynamicPorts -Value ''
+        Set-ItemProperty "$tcp\IPAll" -Name TcpPort -Value '1433'
+        Restart-Service -Name 'MSSQL$SQLEXPRESS' -Force
+        $Ansible.Changed = $true
+      }
+      Set-Service -Name 'MSSQL$SQLEXPRESS' -StartupType Automatic
+
+- name: Logins and data
+  ansible.windows.win_powershell:
+    parameters:
+      Login: "{{ ms02_sql_login }}"
+    script: |
+      param([string]$Login)
+      $ErrorActionPreference = 'Stop'
+      $cn = New-Object System.Data.SqlClient.SqlConnection 'Server=127.0.0.1,1433;Integrated Security=SSPI;Connect Timeout=30'
+      for ($i = 0; $i -lt 20; $i++) { try { $cn.Open(); break } catch { Start-Sleep -Seconds 6 } }
+      if ($cn.State -ne 'Open') { $cn.Open() }
+      function Exec([string]$sql) { $c = $cn.CreateCommand(); $c.CommandText = $sql; [void]$c.ExecuteNonQuery() }
+      $q = $Login.Replace(']', ']]')
+      Exec "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$($Login.Replace("'", "''"))') CREATE LOGIN [$q] FROM WINDOWS;"
+      Exec "ALTER SERVER ROLE sysadmin ADD MEMBER [$q];"
+      Exec "IF DB_ID('FleetOps') IS NULL CREATE DATABASE FleetOps;"
+      Exec @"
+      USE FleetOps;
+      IF OBJECT_ID('dbo.Vehicles') IS NULL BEGIN
+        CREATE TABLE dbo.Vehicles (Id INT IDENTITY PRIMARY KEY, Plate NVARCHAR(16), Depot NVARCHAR(32), Status NVARCHAR(16));
+        INSERT INTO dbo.Vehicles (Plate, Depot, Status) VALUES
+          (N'IB-1042', N'North Yard', N'In service'), (N'IB-1077', N'North Yard', N'Workshop'),
+          (N'IB-2210', N'Harbour Rd', N'In service'), (N'IB-2291', N'Harbour Rd', N'In service');
+      END
+      "@
+      $cn.Close()
+      $Ansible.Changed = $false
+
+# --- A user who is always logged on (their credentials live in LSASS) -------------------------
+- name: Script folder
+  ansible.windows.win_file:
+    path: 'C:\ProgramData\IronOps'
+    state: directory
+
+- name: Share health-check script
+  ansible.windows.win_copy:
+    dest: 'C:\ProgramData\IronOps\sharecheck.ps1'
+    content: |
+      # IronOps: keep the mapped home share warm for the support team.
+      while ($true) {
+        Test-Path "\\ib-dc01.{{ ad_domain }}\Home" | Out-Null
+        Start-Sleep -Seconds 120
+      }
+
+- name: Run it as the support engineer
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: user_task.yml
+  vars:
+    ut_name: IronOps Share Check
+    ut_user: "{{ ms02_task_user }}"
+    ut_password: "{{ ms02_task_password }}"
+    ut_execute: powershell.exe
+    ut_arguments: -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\ProgramData\IronOps\sharecheck.ps1
+
+- name: Open ports
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: firewall.yml
+  vars:
+    fw_tcp_ports: [135, 445, 1433]

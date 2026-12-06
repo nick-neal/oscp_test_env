@@ -1,0 +1,10 @@
+---
+- name: Store a milestone in the catalogue database
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - "{{ foundry_db }}"
+      - -e
+      - "REPLACE INTO settings (name, value) VALUES ('integration_key', '{{ lab_flags['foundry.m1'] | oscp_flag_text('milestone') }}');"
+  changed_when: true
+  no_log: true

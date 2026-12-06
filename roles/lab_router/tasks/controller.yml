@@ -1,0 +1,19 @@
+---
+# The router lets exactly one LAN address into the lab VLANs: this Proxmox host, where
+# Ansible runs. Read its address from the host's network facts.
+- name: Read this Proxmox host's network facts
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', network]
+  delegate_to: "{{ groups['hypervisor'][0] }}"
+  delegate_facts: true
+  run_once: true
+  become: false
+
+- name: Check the Proxmox host's LAN address
+  ansible.builtin.assert:
+    that: lab_controller_ip is match('^\d+\.\d+\.\d+\.\d+$')
+    fail_msg: >-
+      Could not read this Proxmox host's IPv4 address on {{ lan_bridge }}. Set
+      lab_controller_ip in inventory/group_vars/all/lab.yml.
+    quiet: true
+  tags: [explain]

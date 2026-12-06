@@ -1,0 +1,23 @@
+---
+# The answer-file ISO holds the Administrator password, so it must never stay
+# readable from inside the guest. Media changes on CD drives apply live.
+- name: Read VM config
+  ansible.builtin.command: qm config {{ hostvars[vm_host].vm.id }}
+  register: pve_vms_cfg
+  changed_when: false
+
+- name: Eject both CD drives
+  ansible.builtin.command: >-
+    qm set {{ hostvars[vm_host].vm.id }} --ide2 none,media=cdrom --ide3 none,media=cdrom
+  when: >-
+    pve_vms_cfg.stdout is search('ide2: .*\.iso') or
+    pve_vms_cfg.stdout is search('ide3: .*\.iso')
+  changed_when: true
+
+- name: Remove the answer files from the host
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ pve_iso_dir }}/oscp-unattend-{{ vm_host }}.iso"
+    - "{{ pve_work_dir }}/unattend/{{ vm_host }}"

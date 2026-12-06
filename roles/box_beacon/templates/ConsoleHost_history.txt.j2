@@ -1,0 +1,10 @@
+cd C:\Apps\NetTools
+.\nettools.exe
+netsh http show urlacl
+Get-ScheduledTask NetTools
+Get-LocalGroupMember "Backup Operators"
+$pass = ConvertTo-SecureString '{{ beacon_backup_password }}' -AsPlainText -Force
+$cred = New-Object System.Management.Automation.PSCredential('BEACON\{{ beacon_backup_user }}', $pass)
+Invoke-Command -ComputerName localhost -Credential $cred -ScriptBlock { whoami /priv }
+Clear-History
+exit

@@ -1,0 +1,14 @@
+---
+# Clean, guest-initiated shutdown. The hypervisor side (pve_vms snapshot.yml) waits
+# for the VMs to stop and forces them off if they take too long.
+- name: Shut down (Linux)
+  ansible.builtin.shell: sleep 2 && systemctl poweroff
+  async: 60
+  poll: 0
+  changed_when: true
+  when: inventory_hostname not in groups['windows']
+
+- name: Shut down (Windows)
+  ansible.windows.win_command: shutdown.exe /s /t 5 /f /d p:4:1
+  changed_when: true
+  when: inventory_hostname in groups['windows']

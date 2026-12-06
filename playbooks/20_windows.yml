@@ -1,0 +1,40 @@
+---
+- name: Windows baseline
+  hosts: windows
+  gather_facts: false
+  roles:
+    - win_base
+
+- name: Domain controller
+  hosts: ad_dc
+  gather_facts: false
+  roles:
+    - ad_dc
+    - box_ib_dc01
+
+- name: Domain members
+  hosts: ad_members
+  gather_facts: false
+  roles:
+    - ad_member
+
+- name: Windows targets
+  hosts: ad_members:win_standalone
+  gather_facts: false
+  tasks:
+    - name: Configure the box
+      ansible.builtin.include_role:
+        name: "{{ box_role }}"
+
+# Kali now reaches the exam network from the VPN, not from inside it. Windows scopes some
+# built-in firewall rules to "local subnet"; add the VPN network to those, so every
+# service the exam network could reach before is reachable from Kali too.
+- name: Let the VPN reach what the exam network can
+  hosts: windows
+  gather_facts: false
+  tasks:
+    - name: Add the VPN network to local-subnet firewall rules
+      ansible.builtin.include_role:
+        name: win_base
+        tasks_from: vpn_scope.yml
+      when: vm.nics | selectattr('net', 'eq', 'exam') | list | length > 0

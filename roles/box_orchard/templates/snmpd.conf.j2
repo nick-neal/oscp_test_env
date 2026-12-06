@@ -1,0 +1,11 @@
+# Orchard Valley - SNMP agent
+sysLocation    Packing shed, rack 2
+sysContact     Orchard Valley IT <it@orchard.lab>
+sysServices    72
+
+agentaddress  udp:161
+
+view   all     included   .1
+rocommunity    public  default  -V all
+
+master  agentx

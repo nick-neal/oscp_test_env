@@ -1,0 +1,57 @@
+---
+# The lab router: VLAN interfaces (netplan), DHCP (Kea), firewall and NAT (nftables),
+# and the OpenVPN server Kali connects to. Variables: inventory/host_vars/router.yml.
+- name: Controller address
+  ansible.builtin.import_tasks: controller.yml
+
+- name: Interfaces
+  ansible.builtin.import_role:
+    name: netplan
+
+- name: DHCP
+  ansible.builtin.import_role:
+    name: kea_dhcp4
+
+# `make router` keeps whatever internet mode the lab is in; a build turns it on.
+- name: Read the current internet mode
+  ansible.builtin.slurp:
+    src: /etc/oscp-lab/internet
+  register: lab_router_mode
+  failed_when: false
+  when: lab_router_keep_internet_mode | default(false) | bool
+
+- name: Keep it
+  ansible.builtin.set_fact:
+    lab_internet_enabled: "{{ (lab_router_mode.content | b64decode | trim) == 'on' }}"
+  when: lab_router_mode.content is defined
+
+- name: Firewall
+  ansible.builtin.import_role:
+    name: nftables
+
+- name: Remember the internet mode
+  ansible.builtin.import_tasks: mode.yml
+
+- name: Profile folder on the controller
+  ansible.builtin.file:
+    path: "{{ lab_vpn_profile_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: VPN
+  ansible.builtin.import_role:
+    name: openvpn_server
+
+- name: Keep the VPN profiles private (each holds a client key)
+  ansible.builtin.file:
+    path: "{{ lab_vpn_profile_dir }}/{{ item.name }}.ovpn"
+    mode: "0600"
+  loop: "{{ lab_vpn_clients | rejectattr('state', 'defined') | list
+            + lab_vpn_clients | selectattr('state', 'defined') | selectattr('state', 'eq', 'present') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false

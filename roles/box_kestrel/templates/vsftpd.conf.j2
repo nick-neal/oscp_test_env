@@ -1,0 +1,19 @@
+# Kestrel Freight - FTP for staff file drops
+listen=YES
+listen_ipv6=NO
+ftpd_banner=Kestrel Freight file transfer
+anonymous_enable=NO
+local_enable=YES
+write_enable=NO
+chroot_local_user=YES
+allow_writeable_chroot=YES
+dirmessage_enable=NO
+use_localtime=NO
+xferlog_enable=YES
+connect_from_port_20=YES
+pasv_enable=YES
+pasv_min_port=40000
+pasv_max_port=40100
+secure_chroot_dir=/var/run/vsftpd/empty
+pam_service_name=vsftpd
+ssl_enable=NO

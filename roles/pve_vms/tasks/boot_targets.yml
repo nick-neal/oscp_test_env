@@ -1,0 +1,28 @@
+---
+- name: Start the domain controller
+  ansible.builtin.shell: |
+    id={{ hostvars[item].vm.id }}
+    [ "$(qm status $id | awk '{print $2}')" = running ] || qm start $id
+  loop: "{{ groups['ad_dc'] }}"
+  changed_when: true
+
+- name: Wait for the domain controller to answer LDAP
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: 389
+    timeout: 900
+  loop: "{{ groups['ad_dc'] }}"
+
+- name: Start every other target
+  ansible.builtin.shell: |
+    id={{ hostvars[item].vm.id }}
+    [ "$(qm status $id | awk '{print $2}')" = running ] || qm start $id
+  loop: "{{ lab_target_hosts | difference(groups['ad_dc']) }}"
+  changed_when: true
+
+- name: Wait for the targets to come back
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: "{{ 5985 if item in groups['windows'] else 22 }}"
+    timeout: 1200
+  loop: "{{ lab_target_hosts }}"

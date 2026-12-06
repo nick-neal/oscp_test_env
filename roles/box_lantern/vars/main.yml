@@ -1,0 +1,9 @@
+---
+# SPOILER: configuration of LANTERN.
+lantern_grafana_deb: https://dl.grafana.com/oss/release/grafana_8.3.0_amd64.deb
+lantern_grafana_admin_password: >-
+  {{ lookup('ansible.builtin.password', lab_secrets_dir ~ '/lantern-grafana', length=20, chars=['ascii_letters', 'digits']) }}
+lantern_user: dmitri
+lantern_key_passphrase: butterfly
+lantern_maint_group: maint
+lantern_maint_script: /opt/maint/rotate-logs.sh

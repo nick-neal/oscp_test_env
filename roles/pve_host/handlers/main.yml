@@ -1,0 +1,6 @@
+---
+- name: Apply lab routes
+  ansible.builtin.systemd:
+    name: oscp-lab-routes
+    state: restarted
+    daemon_reload: true

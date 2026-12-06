@@ -1,0 +1,22 @@
+---
+- name: Grafana configuration (carries a milestone flag)
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: /etc/grafana/grafana.ini
+    owner: root
+    group: grafana
+    mode: "0640"
+  vars:
+    lantern_instance_id: "{{ lab_flags['lantern.m1'] | oscp_flag_text('milestone') }}"
+  no_log: true
+
+- name: Start Grafana
+  ansible.builtin.systemd:
+    name: grafana-server
+    state: restarted
+    enabled: true
+
+- name: Wait for Grafana
+  ansible.builtin.wait_for:
+    port: 3000
+    timeout: 180

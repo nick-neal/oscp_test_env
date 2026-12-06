@@ -1,0 +1,22 @@
+---
+- name: Wait until the domain controller answers
+  ansible.windows.win_wait_for:
+    host: "{{ ad_dc_ip }}"
+    port: 389
+    timeout: 1800
+
+- name: Join the domain
+  microsoft.ad.membership:
+    dns_domain_name: "{{ ad_domain }}"
+    domain_admin_user: "Administrator@{{ ad_domain }}"
+    domain_admin_password: "{{ ad_admin_password }}"
+    state: domain
+    reboot: true
+    reboot_timeout: 1800
+
+- name: Keep the machine account password fixed (snapshots stay valid for months)
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+    name: DisablePasswordChange
+    data: 1
+    type: dword

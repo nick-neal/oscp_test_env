@@ -1,0 +1,14 @@
+---
+# SPOILER: configuration of KESTREL.
+kestrel_domain: kestrel.lab
+kestrel_users:
+  - {name: sofia, comment: Sofia Reyes, password: chocolate}
+  - name: daniel
+    comment: Daniel Okafor
+    password: "{{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}"
+kestrel_ftp_user: sofia
+kestrel_zip_password: hellokitty
+kestrel_zip_path: /home/sofia/backups/tracking-deploy.zip
+kestrel_tomcat_user: deployer
+kestrel_tomcat_password: "Tr4ck-D3ploy!2024"
+kestrel_export: /srv/exports/shipping

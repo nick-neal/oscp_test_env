@@ -1,0 +1,114 @@
+---
+# SPOILER: configuration of BEACON.
+
+# --- Accounts ---------------------------------------------------------------------------
+- name: Application account
+  ansible.windows.win_user:
+    name: "{{ beacon_app_user }}"
+    fullname: Kai Morgan
+    description: IT tooling
+    password: "{{ beacon_app_password }}"
+    password_never_expires: true
+    groups: [Users]
+    groups_action: add
+
+- name: Backup account
+  ansible.windows.win_user:
+    name: "{{ beacon_backup_user }}"
+    fullname: Backup Operator
+    description: Nightly backup jobs
+    password: "{{ beacon_backup_password }}"
+    password_never_expires: true
+    groups: [Users, Backup Operators, Remote Management Users]
+    groups_action: add
+
+- name: Full (unfiltered) tokens for local accounts over the network
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    name: LocalAccountTokenFilterPolicy
+    data: 1
+    type: dword
+
+- name: Create profiles
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: profile.yml
+  vars:
+    profile_user: "{{ item.user }}"
+    profile_password: "{{ item.password }}"
+  loop:
+    - {user: "{{ beacon_app_user }}", password: "{{ beacon_app_password }}"}
+    - {user: "{{ beacon_backup_user }}", password: "{{ beacon_backup_password }}"}
+  no_log: true
+
+- name: PSReadLine folder
+  ansible.windows.win_file:
+    path: 'C:\Users\{{ beacon_app_user }}\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine'
+    state: directory
+
+- name: PowerShell history
+  ansible.windows.win_template:
+    src: ConsoleHost_history.txt.j2
+    dest: 'C:\Users\{{ beacon_app_user }}\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt'
+
+# --- NetTools web app -----------------------------------------------------------------
+- name: App folder
+  ansible.windows.win_file:
+    path: "{{ beacon_app_dir }}"
+    state: directory
+
+- name: Check for the app binary
+  ansible.windows.win_stat:
+    path: "{{ beacon_app_exe }}"
+  register: beacon_exe
+
+- name: Build the app
+  when: not beacon_exe.stat.exists
+  block:
+    - name: Stage the source
+      ansible.windows.win_copy:
+        src: nettools.cs
+        dest: 'C:\Windows\Temp\nettools.cs'
+
+    - name: Compile
+      ansible.builtin.include_role:
+        name: win_base
+        tasks_from: compile.yml
+      vars:
+        cs_remote: 'C:\Windows\Temp\nettools.cs'
+        cs_out: "{{ beacon_app_exe }}"
+
+- name: Let the app account run it and listen on its port
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: "{{ beacon_app_dir }}"
+      User: "{{ beacon_app_user }}"
+      Port: "{{ beacon_app_port | string }}"
+    script: |
+      param([string]$Dir, [string]$User, [string]$Port)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      & icacls.exe $Dir /grant "${env:COMPUTERNAME}\${User}:(OI)(CI)RX" | Out-Null
+      $url = "http://+:$Port/"
+      $acl = & netsh.exe http show urlacl url=$url
+      if (-not ($acl -match [regex]::Escape($User))) {
+        & netsh.exe http add urlacl url=$url user="$env:COMPUTERNAME\$User" | Out-Null
+        $Ansible.Changed = $true
+      }
+
+- name: Run the app as its account
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: user_task.yml
+  vars:
+    ut_name: NetTools
+    ut_user: "{{ beacon_app_user }}"
+    ut_password: "{{ beacon_app_password }}"
+    ut_execute: "{{ beacon_app_exe }}"
+
+- name: Open ports
+  ansible.builtin.include_role:
+    name: win_base
+    tasks_from: firewall.yml
+  vars:
+    fw_tcp_ports: [135, 445, "{{ beacon_app_port }}"]

@@ -1,0 +1,10 @@
+---
+# SPOILER: configuration of QUARRY.
+quarry_domain: quarry.lab
+quarry_portal_host: portal.quarry.lab
+quarry_db_password: "Qu4rry-Portal#2024"     # also the system user's password (reuse)
+quarry_admin_password: blink182
+quarry_user: marcus
+quarry_sudo_binary: /usr/bin/zip
+quarry_random: >-
+  {{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}

@@ -1,0 +1,16 @@
+<VirtualHost *:80>
+    ServerName orchard.lab
+    DocumentRoot {{ orchard_webroot }}
+
+    <Directory {{ orchard_webroot }}>
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    php_admin_value open_basedir "{{ orchard_webroot }}/:/etc/:/var/log/apache2/"
+    php_admin_flag display_errors off
+
+    ErrorLog ${APACHE_LOG_DIR}/error.log
+    CustomLog ${APACHE_LOG_DIR}/access.log combined
+</VirtualHost>

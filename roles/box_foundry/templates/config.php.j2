@@ -1,0 +1,16 @@
+<?php
+define('DB_HOST', 'localhost');
+define('DB_NAME', '{{ foundry_db }}');
+define('DB_USER', '{{ foundry_db_user }}');
+define('DB_PASS', '{{ foundry_db_password }}');
+
+function catalogue_db() {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $db = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
+    if ($db->connect_errno) {
+        http_response_code(500);
+        exit('Catalogue temporarily unavailable.');
+    }
+    $db->set_charset('utf8mb4');
+    return $db;
+}
