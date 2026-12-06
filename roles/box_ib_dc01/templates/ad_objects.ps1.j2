@@ -68,7 +68,16 @@ try {
     Set-ADUser -Identity $u.sam -PasswordNeverExpires $true
     Set-ADAccountControl -Identity $u.sam -DoesNotRequirePreAuth ([bool]$u.asrep)
     if ($u.spn) {
-      Set-ADUser -Identity $u.sam -ServicePrincipalNames @{ Replace = [string[]]$u.spn }
+      $current = @((Get-ADUser -Identity $u.sam -Properties servicePrincipalName).servicePrincipalName)
+      foreach ($spn in @($u.spn)) {
+        $value = [string]$spn
+        if ($current -notcontains $value) {
+          # One plain string per call: this parameter's validation rejects string[] (and
+          # pipeline-wrapped values); it only takes a String or an object[] of them.
+          Set-ADUser -Identity $u.sam -ServicePrincipalNames @{ Add = $value }
+          $changed = $true
+        }
+      }
     }
     foreach ($grp in @($u.groups)) {
       if ($grp) { Add-ADGroupMember -Identity $grp -Members $u.sam }

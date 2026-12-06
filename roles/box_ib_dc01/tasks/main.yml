@@ -12,13 +12,18 @@
   ignore_errors: true
   no_log: true
 
+# The stage, line and error type give nothing away. The error text can hint at how the
+# box is set up, so it needs LAB_SPOILERS=1 (names and passwords stay hidden even then).
 - name: Report why the domain objects step failed
   ansible.builtin.fail:
     msg: >-
       {% if dc01_objects.result.phase is defined %}Creating the domain's objects failed at the
       {{ dc01_objects.result.phase }} stage (script line {{ dc01_objects.result.line }},
-      {{ dc01_objects.result.type }}): {{ dc01_objects.result.error | trim }}
-      Names and passwords are shown as <hidden>.
+      {{ dc01_objects.result.type }}).
+      {%- if lookup('ansible.builtin.env', 'LAB_SPOILERS') == '1' %} Error text, with names
+      and passwords shown as <hidden>: {{ dc01_objects.result.error | trim }}
+      {%- else %} Re-run with LAB_SPOILERS=1 to see the error text (it can hint at how the box
+      is set up).{% endif %}
       {%- else %}Creating the domain's objects failed before its script could report why
       (for example a WinRM error). Re-run make build.{% endif %}
   when: dc01_objects is failed
