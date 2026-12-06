@@ -90,8 +90,13 @@
   changed_when: false
   failed_when: false
 
+# ifreload and ifup (ifupdown2) are Python scripts that start the first python3 on PATH.
+# Ansible runs from the .venv, and that Python lacks the system modules they need, so
+# this step gets the system PATH.
 - name: Bring the lab bridge up
   ansible.builtin.shell: |
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    unset VIRTUAL_ENV PYTHONHOME PYTHONPATH
     if command -v ifreload >/dev/null 2>&1; then
       ifreload -a
     else
@@ -127,7 +132,8 @@
       (no output)
       {% endfor %}
       {% endif %}
-      Its definition is /etc/network/interfaces.d/oscp-lab. Run 'ifreload -a' on this host to see the error.
+      Its definition is /etc/network/interfaces.d/oscp-lab. To see the error, run 'ifreload -a'
+      on this host from a shell without the .venv activated (run 'deactivate' first).
       Proxmox's ifupdown2 is needed for ifreload: 'apt install ifupdown2' if it is missing.
     quiet: true
   tags: [explain]
